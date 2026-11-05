@@ -4690,7 +4690,7 @@ function EmptyState({
 export default function App() {
   const [screen, setScreen] = useState<Screen>("welcome")
   const [eventItems, setEventItems] = useState<EventItem[]>(events)
-  const [theme, setThemeState] = useState<Theme>("light")
+  const [theme, setThemeState] = useState<Theme>("dark")
   const [blocked, setBlocked] = useState<string[]>([])
   const [selectedEvent, setSelectedEvent] = useState(events[0])
   const [eventOrigin, setEventOrigin] = useState<Screen>("explore")
