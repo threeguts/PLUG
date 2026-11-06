@@ -4737,9 +4737,8 @@ export default function App() {
   >({})
   const [toast, setToast] = useState("")
   useEffect(() => {
-    setThemeState(
-      localStorage.getItem("plug-theme") === "dark" ? "dark" : "light",
-    )
+    const savedTheme = localStorage.getItem('plug-theme');
+    setThemeState(savedTheme ? savedTheme : 'dark');
     try {
       setBlocked(
         JSON.parse(localStorage.getItem("plug-blocked-users") || "[]"),
