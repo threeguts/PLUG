@@ -21,3 +21,6 @@ pnpm -v
 cd C:\Users\USER\FOLDER_LOCATION\PLUG-MOCKUP
 pnpm install
 pnpm dev
+
+==PART 2 REPORT==
+Please find our report for part 2 on this repo, named: PLUG_Prototype_Evaluation_Report.pdf
