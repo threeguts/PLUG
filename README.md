@@ -7,9 +7,8 @@ A hub for your events and buddies!
 
 ==HOW TO RUN IT==
 
-FIGMA LINK (RECOMMENDED):
-https://body-grab-11021683.figma.site
-
+GOOGLE AI STUDIO (RECOMMENDED):
+https://plug-mockup.ai.studio
 MANUAL/LOCAL (CLASSIC WEB DEV WAY):
 
 nvm install 24.22.1
