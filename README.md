@@ -9,6 +9,7 @@ A hub for your events and buddies!
 
 GOOGLE AI STUDIO (RECOMMENDED):
 https://plug-mockup.ai.studio
+
 MANUAL/LOCAL (CLASSIC WEB DEV WAY):
 
 nvm install 24.22.1
