@@ -8,7 +8,7 @@ A hub for your events and buddies!
 ==HOW TO RUN IT==
 
 GOOGLE AI STUDIO (RECOMMENDED):
-https://plug-mockup.ai.studio
+[https://plug-mockup.ai.studio](https://plug-mockup.ai.studio)
 
 MANUAL/LOCAL (CLASSIC WEB DEV WAY):
 
