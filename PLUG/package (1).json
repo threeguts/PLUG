@@ -6,8 +6,12 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "vite build",
+    "standalone": "vite build && node standalone.mjs",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "lint": "tsc --noEmit",
+    "train": "node model/train.ts",
+    "test": "node --test model/recommend.test.ts",
+    "generate": "node model/train.ts --generate",
     "format": "oxfmt"
   },
   "dependencies": {

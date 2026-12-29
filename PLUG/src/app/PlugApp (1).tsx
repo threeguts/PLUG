@@ -1,6 +1,14 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import defaultProfilePhoto from "../../alex.webp?inline"
+import { catalogFor, restoreEventId, changes, details, syncUpdates, type EventNotice, type WatchState } from "../../updates"
+import { type EventItem } from "../../catalog"
+import { interestKeywordMap, normalizeLookup } from "../../features"
+import { pair, probability, styles, times } from "../../buddy"
+import buddyWeights from "../../buddyWeights.json"
+import { interval, overlaps, externalLink } from "../../plans"
+import { buildEventMatchMap, rankedPicks, MORE_PICKS_MIN_SCORE, type Opinions } from "../../recommend"
+import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react"
 
 type Screen =
   | "welcome"
@@ -58,25 +66,6 @@ type IconName =
   | "share"
   | "user-plus"
 
-type EventItem = {
-  id: string
-  title: string
-  category: string
-  date: string
-  day: string
-  time: string
-  venue: string
-  location: string
-  price: number
-  distance: number
-  image: string
-  description: string
-  buddyCount: number
-  tag: string
-  owner?: boolean
-  dateValue?: string
-}
-
 type Person = {
   id: string
   name: string
@@ -94,6 +83,10 @@ type Person = {
 }
 
 type UserProfile = {
+  socialStyle?: string
+  discoverable?: boolean
+  budget?: number
+  preferredTime?: string
   name: string
   username: string
   email: string
@@ -109,6 +102,7 @@ type UserProfile = {
 }
 
 type AuthDetails = {
+  demo?: boolean
   name?: string
   username?: string
   email: string
@@ -139,6 +133,7 @@ type SharedEventMessage = {
   time: string
 }
 
+const avatarFallback="data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#eadbf4"/><circle cx="50" cy="35" r="18" fill="#79558c"/><ellipse cx="50" cy="95" rx="38" ry="36" fill="#79558c"/></svg>')
 const eventPlaceholder =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1000' height='700' viewBox='0 0 1000 700'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%23efdff9'/%3E%3Cstop offset='1' stop-color='%23b195c0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='1000' height='700' fill='url(%23g)'/%3E%3Cpath d='M470 260v85m-42-42h84' stroke='%23654673' stroke-width='18' stroke-linecap='round'/%3E%3Ctext x='500' y='410' text-anchor='middle' font-family='Arial' font-size='38' font-weight='700' fill='%23654673'%3EPLUG EVENT%3C/text%3E%3C/svg%3E"
 
@@ -151,7 +146,7 @@ const handleEventImageError = (
   img.src = eventPlaceholder
 }
 
-const defaultProfilePhoto =
+const legacyProfilePhoto =
   "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=700&q=85"
 
 const interestOptions = [
@@ -202,11 +197,11 @@ const categoryOptions: { label: string; icon: IconName }[] = [
 ]
 
 const defaultUserProfile: UserProfile = {
-  name: "Alex Morgan",
-  username: "alexmorgan",
+  name: "Alexandra Papadopoulou",
+  username: "alexandra.p",
   email: "alex@example.com",
   age: 25,
-  location: "Riverton",
+  location: "Athens",
   bio: "Curious local, live music regular, and always up for trying somewhere new.",
   detail:
     "I’m usually the person building the playlist, finding the after-show food spot, and convincing everyone that one more event is a good idea.",
@@ -217,921 +212,29 @@ const defaultUserProfile: UserProfile = {
   primaryPhoto: defaultProfilePhoto,
 }
 
-const events: EventItem[] = [
-  {
-    id: "maple",
-    title: "The Maple Tones — Live at The Loft",
-    category: "Music",
-    date: "Thu, 4 Dec",
-    day: "04",
-    time: "20:00–22:30",
-    venue: "The Loft",
-    location: "Old Town, Riverton",
-    price: 15,
-    distance: 1.8,
-    image:
-      "https://images.unsplash.com/photo-1506157786151-b8491531f063?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "An intimate indie performance at one of Riverton's best-loved small venues. Expect warm harmonies, close-up storytelling, and a relaxed crowd of curious music fans.\n\nDoors open early for a stripped-back acoustic support set and student-priced drinks. Come for the live music, stay for the post-show vinyl swap hosted by the band.",
-    buddyCount: 28,
-    tag: "Acoustic & vinyl",
-    dateValue: "2026-12-04",
-  },
-  {
-    id: "ai-buildathon",
-    title: "AI & LLM Student Buildathon",
-    category: "Tech",
-    date: "Sat, 6 Dec",
-    day: "06",
-    time: "09:30–20:00",
-    venue: "Innovation Dock",
-    location: "M4H District, Rotterdam",
-    price: 0,
-    distance: 5.1,
-    image:
-      "https://images.unsplash.com/photo-1504384308090-c894fdcc538d?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "A one-day student buildathon for small teams creating practical AI and LLM prototypes around accessibility, climate action, and campus life. Mentors from local startups will help turn rough concepts into working demos.\n\nCome with a team or join one during the morning match-up. Breakfast, lunch, cloud credits, and beginner-friendly workshops are included, and no previous hackathon experience is required.",
-    buddyCount: 88,
-    tag: "Hackathon · Free",
-    dateValue: "2026-12-06",
-  },
-  {
-    id: "rooftop",
-    title: "Underground Electronic & Techno Night",
-    category: "Nightlife",
-    date: "Fri, 12 Dec",
-    day: "12",
-    time: "22:00–03:30",
-    venue: "Kraftwerk Hall",
-    location: "Kreuzberg, Berlin",
-    price: 42,
-    distance: 6.6,
-    image:
-      "https://images.unsplash.com/photo-1768006372422-54dbbf433252?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "A high-energy underground electronic and techno night pairing rising student DJs with a reactive light installation inside a converted industrial hall.\n\nThe lineup moves from hypnotic melodic house to driving late-night techno, with a quieter ambient chillout room and alcohol-free craft bar open all evening. Ticket includes cloakroom access.",
-    buddyCount: 126,
-    tag: "Selling fast",
-    dateValue: "2026-12-12",
-  },
-  {
-    id: "study-cafe",
-    title: "Exam Sprint & Lo-Fi Co-Study Night",
-    category: "Career",
-    date: "Sun, 14 Dec",
-    day: "14",
-    time: "18:00–22:00",
-    venue: "Chapter House Café",
-    location: "Campus Quarter, Riverton",
-    price: 0,
-    distance: 1.4,
-    image:
-      "https://images.unsplash.com/photo-1522202176988-66273c2fd55f?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "Beat finals-season procrastination with structured 45-minute Pomodoro study blocks, warm lo-fi playlists, and big communal tables packed with motivated students.\n\nFree filter coffee, herbal tea, high-speed Wi-Fi, and power strips are set up at every table. Take 15-minute stretch breaks together and reward yourself with pastries at the end.",
-    buddyCount: 41,
-    tag: "Free study hub",
-    dateValue: "2026-12-14",
-  },
-  {
-    id: "market",
-    title: "Street Food & Vinyl Night Market",
-    category: "Food",
-    date: "Thu, 18 Dec",
-    day: "18",
-    time: "17:00–23:00",
-    venue: "Riverside Yard",
-    location: "Ribeira, Porto",
-    price: 0,
-    distance: 3.4,
-    image:
-      "https://images.unsplash.com/photo-1780767571176-6e173e76593d?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "A winter night market bringing together independent street-food kitchens, crate-digging vinyl stalls, local makers, and open-air DJs beneath the lights by the Douro.\n\nEntry is free, with student tasting plates available from €4. Expect Portuguese classics, vegan pop-ups, spiced hot chocolate, and long communal tables made for meeting new people.",
-    buddyCount: 74,
-    tag: "Free entry",
-    dateValue: "2026-12-18",
-  },
-  {
-    id: "indie-rooftop",
-    title: "Indie Rooftop Acoustic Session",
-    category: "Music",
-    date: "Sat, 20 Dec",
-    day: "20",
-    time: "16:30–19:30",
-    venue: "Miradouro 21",
-    location: "Alfama, Lisbon",
-    price: 12,
-    distance: 2.6,
-    image:
-      "https://images.unsplash.com/photo-1524368535928-5b5e00ddc76b?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "Three emerging indie artists play stripped-back acoustic sets as the sun drops over Lisbon's tiled rooftops. The mood is close, warm, and made for discovering a new favorite song.\n\nYour ticket includes a welcome drink and access to the after-set listening lounge. Capacity is capped at 80 guests so it stays easy to mingle and chat.",
-    buddyCount: 46,
-    tag: "Golden hour favorite",
-    dateValue: "2026-12-20",
-  },
-  {
-    id: "winter-festival",
-    title: "Winter Lights & Indie Sound Festival",
-    category: "Festivals",
-    date: "Sat, 27 Dec",
-    day: "27",
-    time: "16:00–01:00",
-    venue: "Warehouse District",
-    location: "Canal Quarter, Riverton",
-    price: 55,
-    distance: 3.1,
-    image:
-      "https://images.unsplash.com/photo-1459749411175-04bf5292ceea?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "Three indoor-outdoor stages of live indie bands, synth-pop acts, projection mapping, and late-night DJs taking over Riverton's historic canal warehouses between holidays.\n\nYour pass covers all three stages, interactive light rooms, and the heated street-food courtyard. Early-bird student groups save on shuttle rides home after midnight.",
-    buddyCount: 142,
-    tag: "Festival pass",
-    dateValue: "2026-12-27",
-  },
-  {
-    id: "design-jam",
-    title: "Rapid UI/UX Design Jam: Better City Life",
-    category: "Tech",
-    date: "Sat, 10 Jan",
-    day: "10",
-    time: "12:00–18:00",
-    venue: "The Tram Depot",
-    location: "De Pijp, Amsterdam",
-    price: 8,
-    distance: 4.2,
-    image:
-      "https://images.unsplash.com/photo-1517245386807-bb43f82c33c4?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "A fast-paced collaborative UI/UX design sprint where mixed-skill teams rethink one everyday city experience, from late-night transit to finding quiet affordable study spaces.\n\nFacilitators guide rapid research, sketching, interactive prototyping, and a friendly final critique. Bring a laptop if you have one; snacks, markers, and starter kits are provided.",
-    buddyCount: 39,
-    tag: "Beginner friendly",
-    dateValue: "2027-01-10",
-  },
-  {
-    id: "pottery",
-    title: "Late-Night Ceramics & Espresso Workshop",
-    category: "Workshops",
-    date: "Sun, 18 Jan",
-    day: "18",
-    time: "19:00–21:30",
-    venue: "Soft Earth Studio & Café",
-    location: "Market Quarter, Riverton",
-    price: 15,
-    distance: 4.7,
-    image:
-      "https://images.unsplash.com/photo-1760018861921-43af85ea6c4f?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "A relaxed evening workshop with local ceramicist Lea Moreno. Learn simple hand-building techniques and shape a stoneware mug, matcha bowl, or planter at your own pace.\n\nClay, glazing, kiln firing, and a freshly pulled espresso or oat matcha are included. No experience is needed, and finished pieces can be picked up the following week.",
-    buddyCount: 19,
-    tag: "Clay & espresso",
-    dateValue: "2027-01-18",
-  },
-  {
-    id: "film",
-    title: "Outdoor Short Film Night",
-    category: "Film",
-    date: "Fri, 23 Jan",
-    day: "23",
-    time: "20:30–23:00",
-    venue: "Juniper Courtyard",
-    location: "Riverside, Riverton",
-    price: 8,
-    distance: 5.4,
-    image:
-      "https://images.unsplash.com/photo-1762215609231-538f04f78d75?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "A heated courtyard screening of bold short films from emerging student and local filmmakers, spanning indie animation, music documentaries, and experimental storytelling.\n\nGrab a wool blanket and settle in under the string lights before an informal Q&A with the directors. Fresh popcorn is included, and the café stays open until late.",
-    buddyCount: 27,
-    tag: "Unexpected find",
-    dateValue: "2027-01-23",
-  },
-  {
-    id: "startup-mixer",
-    title: "Student Startup Pitch & Coffee Mixer",
-    category: "Career",
-    date: "Fri, 30 Jan",
-    day: "30",
-    time: "17:30–20:30",
-    venue: "Foundry Coffee Lab",
-    location: "Smithfield, Dublin",
-    price: 5,
-    distance: 2.9,
-    image:
-      "https://images.unsplash.com/photo-1556761175-b413da4baf72?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "Six student founders get four minutes each to pitch fresh ideas in creator tools, climate tech, campus logistics, and social impact to a supportive room.\n\nAfter the pitches, meet builders, designers, and early-career mentors over specialty coffee and pastries. The vibe is intentionally low-ego—great for first-time networkers.",
-    buddyCount: 52,
-    tag: "Founder pitch",
-    dateValue: "2027-01-30",
-  },
-  {
-    id: "yoga-park",
-    title: "Morning Park Breathwork & Flow Yoga",
-    category: "Wellness",
-    date: "Sun, 1 Feb",
-    day: "01",
-    time: "09:00–10:30",
-    venue: "Ciutadella Park",
-    location: "El Born, Barcelona",
-    price: 0,
-    distance: 3.7,
-    image:
-      "https://images.unsplash.com/photo-1506126613408-eca07ce68773?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "Reset your Sunday with guided breathwork, an accessible outdoor flow yoga session, and ten minutes of quiet mindfulness beneath the palms in Ciutadella Park.\n\nAll levels are welcome and no experience or flexibility is expected. Bring a mat or beach towel and stay afterward for a free herbal tea circle with the student wellness collective.",
-    buddyCount: 31,
-    tag: "Free community session",
-    dateValue: "2027-02-01",
-  },
-  {
-    id: "dance-cypher",
-    title: "Street Dance Cypher & Open Jam",
-    category: "Sports",
-    date: "Sat, 7 Feb",
-    day: "07",
-    time: "17:00–21:00",
-    venue: "Underground Atrium",
-    location: "Southbank, London",
-    price: 7,
-    distance: 4.5,
-    image:
-      "https://images.unsplash.com/photo-1508700929628-666bc8bd84ea?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "An open-floor street dance cypher featuring hip-hop, house, popping, and afrobeats grooves backed by live turntables and guest university dance crews.\n\nJump into the circle for fun 1v1 callouts or just hype up your friends from the sidelines. The first hour includes a relaxed beginner groove warm-up led by local choreographers.",
-    buddyCount: 64,
-    tag: "All styles welcome",
-    dateValue: "2027-02-07",
-  },
-  {
-    id: "comedy-karaoke",
-    title: "Open-Mic Stand-Up Comedy & Karaoke",
-    category: "Nightlife",
-    date: "Fri, 13 Feb",
-    day: "13",
-    time: "19:30–23:30",
-    venue: "The Lantern Room",
-    location: "Nørrebro, Copenhagen",
-    price: 12,
-    distance: 4.9,
-    image:
-      "https://images.unsplash.com/photo-1524178232363-1fb2b075b655?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "A high-spirit social night that opens with rapid-fire student stand-up comedy sets and rolls straight into crowd-picked karaoke classics.\n\nTaking the mic is completely optional—cheering loudly is encouraged. Arrive early to grab a group table reserved specifically for solo guests and new friends.",
-    buddyCount: 67,
-    tag: "Big group energy",
-    dateValue: "2027-02-13",
-  },
-  {
-    id: "street-basketball",
-    title: "3v3 Street Basketball Tournament",
-    category: "Sports",
-    date: "Sat, 21 Feb",
-    day: "21",
-    time: "14:00–18:00",
-    venue: "West Court",
-    location: "Poblenou, Barcelona",
-    price: 5,
-    distance: 5.8,
-    image:
-      "https://images.unsplash.com/photo-1546519638-68e109498ffc?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "A friendly 3v3 streetball afternoon for mixed-ability student squads, with fast half-court games, rotating brackets, and courtside beats from campus DJs.\n\nSign up as a trio or join the free-agent pool when you arrive to get matched onto a team. Entry covers court time, cold water, and post-game pizza slices.",
-    buddyCount: 43,
-    tag: "Teams forming now",
-    dateValue: "2027-02-21",
-  },
-  {
-    id: "sunset-run",
-    title: "Sunset 5K Social Run Club",
-    category: "Sports",
-    date: "Sun, 8 Mar",
-    day: "08",
-    time: "17:00–18:45",
-    venue: "East River Steps",
-    location: "Södermalm, Stockholm",
-    price: 0,
-    distance: 2.2,
-    image:
-      "https://images.unsplash.com/photo-1552674605-db6ffd4facb5?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "Pick a conversational 3K jog or a social 5K loop along the waterfront, paced by friendly student run leaders and timed for golden hour over the harbor.\n\nNo one gets left behind—there is always a dedicated party-pace group. The run wraps up with guided stretching, fresh fruit, and coffee plans nearby.",
-    buddyCount: 58,
-    tag: "5K & coffee",
-    dateValue: "2027-03-08",
-  },
-  {
-    id: "analog-walk",
-    title: "Analog 35mm Street Photo Walk",
-    category: "Art",
-    date: "Sat, 14 Mar",
-    day: "14",
-    time: "13:00–16:00",
-    venue: "North Gate Photo Lab",
-    location: "Leith, Edinburgh",
-    price: 10,
-    distance: 4.4,
-    image:
-      "https://images.unsplash.com/photo-1452780212940-6f5c0d14d848?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "Wander Leith's painted shopfronts, docks, and cobbled lanes with a documentary photographer sharing practical prompts on natural light, framing, and candid portraits.\n\nAny camera is welcome, from vintage SLRs to disposables and phones. The walk finishes back at the lab with a darkroom demo and discounted 35mm film processing.",
-    buddyCount: 24,
-    tag: "Creative city walk",
-    dateValue: "2027-03-14",
-  },
-  {
-    id: "sustainability-forum",
-    title: "Youth Tech & Sustainability Forum",
-    category: "Career",
-    date: "Sat, 21 Mar",
-    day: "21",
-    time: "10:30–16:00",
-    venue: "Greenhouse Forum",
-    location: "Schanzenviertel, Hamburg",
-    price: 0,
-    distance: 6.1,
-    image:
-      "https://images.unsplash.com/photo-1497366754035-f200968a6e72?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "Students, civic hackers, and climate organizers gather for hands-on sessions covering clean energy software, circular campus projects, and sustainable urban mobility.\n\nThe format mixes snappy lightning talks with small roundtable workshops where everyone pitches in. Plant-based lunch is included, and top team ideas win micro-grants.",
-    buddyCount: 81,
-    tag: "Make an impact",
-    dateValue: "2027-03-21",
-  },
-  {
-    id: "coastal-hike",
-    title: "Weekend Coastal Trail Hike",
-    category: "Outdoors",
-    date: "Sat, 28 Mar",
-    day: "28",
-    time: "08:00–18:30",
-    venue: "Brighton Station Meet Point",
-    location: "North Laine, Brighton",
-    price: 25,
-    distance: 8.3,
-    image:
-      "https://images.unsplash.com/photo-1551632811-561732d1e306?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "A guided student day hike along the white chalk cliffs of the Seven Sisters trail, packed with panoramic sea views, beach picnic stops, and an easygoing group pace.\n\nTicket includes return group coach transport from Brighton, an experienced trail leader, and hot drinks at the finish. Bring layered clothing, water, and sturdy sneakers.",
-    buddyCount: 36,
-    tag: "Weekend escape",
-    dateValue: "2027-03-28",
-  },
-  {
-    id: "ai-code-coffee",
-    title: "Open-Source AI & Coffee Lab",
-    category: "Tech",
-    date: "Mon, 15 Dec",
-    day: "15",
-    time: "17:30–20:30",
-    venue: "Bitcraft Commons",
-    location: "Campus Quarter, Riverton",
-    price: 0,
-    distance: 1.9,
-    image:
-      "https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "A relaxed evening meetup for curious developers, designers, and students exploring open-weight AI models, creative coding, and side projects over freshly brewed pour-over coffee.\n\nBring your laptop for lightning demos, pair debugging, and informal tech networking. Beginner coders and non-technical builders are equally welcome.",
-    buddyCount: 54,
-    tag: "Tech & coffee",
-    dateValue: "2026-12-15",
-  },
-  {
-    id: "indie-synth-loft",
-    title: "Indie & Electronic Live Showcase",
-    category: "Music",
-    date: "Fri, 16 Jan",
-    day: "16",
-    time: "20:00–23:30",
-    venue: "Signal Works",
-    location: "Canal Quarter, Riverton",
-    price: 14,
-    distance: 2.3,
-    image:
-      "https://images.unsplash.com/photo-1492684223066-81342ee5ff30?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "A double-bill live music showcase pairing guitar-driven indie bands with shimmering electronic synth sets and live visual art projections.\n\nDoors open with an indie vinyl listening bar before the main acts hit the floor. Ideal for music lovers looking for a friendly Friday crowd without club prices.",
-    buddyCount: 62,
-    tag: "Indie & electronic",
-    dateValue: "2027-01-16",
-  },
-  {
-    id: "board-game-espresso",
-    title: "Board Games, Coffee & Street Bites",
-    category: "Food",
-    date: "Sun, 25 Jan",
-    day: "25",
-    time: "15:00–19:30",
-    venue: "Roastery Yard",
-    location: "De Pijp, Amsterdam",
-    price: 6,
-    distance: 3.2,
-    image:
-      "https://images.unsplash.com/photo-1509042239860-f550ce710b93?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "Grab a table for modern strategy board games, quick social party games, specialty espresso tastings, and warm street-food bao and dumplings.\n\nGame hosts teach every rulebook in five minutes so solo visitors can jump straight into a friendly table and meet new people.",
-    buddyCount: 47,
-    tag: "Games & coffee",
-    dateValue: "2027-01-25",
-  },
-  {
-    id: "late-vinyl-dj",
-    title: "Electronic Vinyl & Jazz-House Lounge",
-    category: "Nightlife",
-    date: "Sat, 31 Jan",
-    day: "31",
-    time: "21:30–02:00",
-    venue: "Velvet Vault",
-    location: "Ribeira, Porto",
-    price: 18,
-    distance: 3.6,
-    image:
-      "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "Selectors spin deep electronic music, nu-jazz, hip-hop instrumentals, and soulful house strictly on vinyl inside an intimate basement listening lounge.\n\nExpect warm analog sound, craft mocktails and cocktails, and plenty of room to dance or unwind on velvet booths with friends.",
-    buddyCount: 71,
-    tag: "Vinyl nightlife",
-    dateValue: "2027-01-31",
-  },
-  {
-    id: "urban-climb-fitness",
-    title: "Evening Bouldering, Yoga & Smoothie Social",
-    category: "Sports",
-    date: "Wed, 11 Feb",
-    day: "11",
-    time: "18:30–21:00",
-    venue: "Granite Loft",
-    location: "Old Town, Riverton",
-    price: 16,
-    distance: 2.1,
-    image:
-      "https://images.unsplash.com/photo-1571019613454-1cb2f99b2d8b?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "An active midweek climbing and fitness session combining beginner-friendly bouldering routes, guided yoga mobility stretching, and a social smoothie hangout afterward.\n\nClimbing shoes are included in the entry fee, and coaches pair newcomers with relaxed climbing buddies all evening.",
-    buddyCount: 49,
-    tag: "Climb & flow",
-    dateValue: "2027-02-11",
-  },
-  {
-    id: "sunrise-photo-coffee",
-    title: "Sunrise Street Photography & Espresso Walk",
-    category: "Art",
-    date: "Sat, 28 Feb",
-    day: "28",
-    time: "08:30–11:30",
-    venue: "Atelier El Born",
-    location: "El Born, Barcelona",
-    price: 9,
-    distance: 3.5,
-    image:
-      "https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "Explore quiet morning alleys, golden architectural shadows, and neighborhood markets with fellow photography and visual art fans before finishing with fresh pastries and espresso.\n\nBring a mirrorless camera, 35mm film body, or smartphone—prompts cover street portraits, color storytelling, and candid motion.",
-    buddyCount: 33,
-    tag: "Photo & café",
-    dateValue: "2027-02-28",
-  },
-  {
-    id: "climate-founders-night",
-    title: "Sustainability, Startups & Impact Mixer",
-    category: "Career",
-    date: "Thu, 5 Mar",
-    day: "05",
-    time: "18:00–21:00",
-    venue: "Impact Hub",
-    location: "Kreuzberg, Berlin",
-    price: 0,
-    distance: 4.8,
-    image:
-      "https://images.unsplash.com/photo-1540575467063-178a50c2df87?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "Connect with student entrepreneurs, sustainability volunteers, and tech builders working on clean mobility, zero-waste food systems, and community action.\n\nIncludes rapid two-minute community intros, open project boards looking for collaborators, and plant-based snacks.",
-    buddyCount: 77,
-    tag: "Impact & startups",
-    dateValue: "2027-03-05",
-  },
-  {
-    id: "alpine-trail-cycling",
-    title: "Coastal Trail Hike & Gravel Cycling Day",
-    category: "Outdoors",
-    date: "Thu, 19 Mar",
-    day: "19",
-    time: "09:00–16:30",
-    venue: "Harbor Trailhead",
-    location: "Södermalm, Stockholm",
-    price: 18,
-    distance: 3.9,
-    image:
-      "https://images.unsplash.com/photo-1517649763962-0c623066013b?auto=format&fit=crop&w=1000&q=85",
-    description:
-      "Choose between a scenic coastal hiking group or a social gravel cycling loop through waterfront pine forests, reuniting midday for a lakeside campfire cooking picnic.\n\nGreat for travelers, outdoor lovers, and active folks looking to unplug in nature and swap stories over hot drinks.",
-    buddyCount: 44,
-    tag: "Hike & cycle",
-    dateValue: "2027-03-19",
-  },
-]
+const pad2 = (value: number) => String(value).padStart(2, "0")
 
-const categoryPreferenceMap: Record<
-  string,
-  { categories: string[]; keywords: string[] }
-> = {
-  "Music & concerts": {
-    categories: ["Music", "Festivals"],
-    keywords: [
-      "music",
-      "indie",
-      "acoustic",
-      "concert",
-      "band",
-      "vinyl",
-      "synth",
-      "live",
-      "electronic",
-      "dj",
-    ],
-  },
-  "Sports & fitness": {
-    categories: ["Sports", "Wellness"],
-    keywords: [
-      "run",
-      "5k",
-      "basketball",
-      "dance",
-      "climb",
-      "bouldering",
-      "cycling",
-      "fitness",
-      "yoga",
-      "sport",
-    ],
-  },
-  "Tech & gaming": {
-    categories: ["Tech"],
-    keywords: [
-      "ai",
-      "llm",
-      "tech",
-      "coding",
-      "design",
-      "ui",
-      "ux",
-      "hackathon",
-      "buildathon",
-      "board game",
-      "gaming",
-      "open source",
-      "software",
-    ],
-  },
-  "Art & exhibitions": {
-    categories: ["Art", "Film"],
-    keywords: [
-      "art",
-      "photo",
-      "photography",
-      "35mm",
-      "analog",
-      "ceramics",
-      "pottery",
-      "creative",
-      "visual",
-      "darkroom",
-    ],
-  },
-  "Workshops & classes": {
-    categories: ["Workshops", "Tech", "Art"],
-    keywords: [
-      "workshop",
-      "class",
-      "hands on",
-      "learn",
-      "studio",
-      "jam",
-      "lab",
-      "demo",
-      "ceramic",
-    ],
-  },
-  "Food & drink": {
-    categories: ["Food"],
-    keywords: [
-      "food",
-      "street food",
-      "market",
-      "coffee",
-      "espresso",
-      "matcha",
-      "pastry",
-      "cooking",
-      "picnic",
-      "drink",
-      "tasting",
-    ],
-  },
-  Nightlife: {
-    categories: ["Nightlife", "Music"],
-    keywords: [
-      "night",
-      "late night",
-      "dj",
-      "techno",
-      "electronic",
-      "karaoke",
-      "comedy",
-      "vinyl",
-      "lounge",
-    ],
-  },
-  "Outdoor & adventure": {
-    categories: ["Outdoors", "Sports", "Wellness"],
-    keywords: [
-      "outdoor",
-      "hike",
-      "trail",
-      "park",
-      "coastal",
-      "cliff",
-      "cycling",
-      "nature",
-      "sunrise",
-      "sunset",
-    ],
-  },
-  Travel: {
-    categories: ["Outdoors", "Festivals"],
-    keywords: ["trail", "coastal", "escape", "walk", "city", "weekend"],
-  },
-  "Study & learning": {
-    categories: ["Career", "Workshops", "Tech"],
-    keywords: [
-      "study",
-      "co study",
-      "pomodoro",
-      "learn",
-      "forum",
-      "workshop",
-      "mentor",
-      "lab",
-    ],
-  },
-  Networking: {
-    categories: ["Career", "Tech"],
-    keywords: [
-      "mixer",
-      "founder",
-      "startup",
-      "pitch",
-      "network",
-      "mentor",
-      "meetup",
-    ],
-  },
-  "Community & causes": {
-    categories: ["Career", "Wellness", "Outdoors"],
-    keywords: [
-      "community",
-      "sustainability",
-      "climate",
-      "accessibility",
-      "circular",
-      "volunteer",
-      "impact",
-    ],
-  },
-  "Film & culture": {
-    categories: ["Film", "Art"],
-    keywords: [
-      "film",
-      "cinema",
-      "screening",
-      "documentary",
-      "animation",
-      "culture",
-      "portrait",
-    ],
-  },
-  Festivals: {
-    categories: ["Festivals", "Music"],
-    keywords: ["festival", "stages", "pass", "lineup"],
-  },
+const getLocalTodayStart = (): Date => {
+  const now = new Date()
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate())
 }
 
-const interestKeywordMap: Record<string, string[]> = {
-  "Indie music": ["indie", "acoustic", "band", "vinyl", "synth", "live music"],
-  "Live music": ["live", "acoustic", "band", "showcase", "music", "festival"],
-  "Electronic music": ["electronic", "techno", "synth", "dj", "house", "vinyl"],
-  "Hip-hop & R&B": ["hip hop", "afrobeats", "cypher", "turntable", "groove"],
-  Jazz: ["jazz", "nu jazz", "listening lounge", "vinyl", "acoustic"],
-  Running: ["run", "5k", "3k", "jog", "pace"],
-  Yoga: ["yoga", "breathwork", "mindfulness", "mobility", "stretching"],
-  Climbing: ["climb", "bouldering", "granite", "routes"],
-  Football: ["streetball", "3v3", "tournament", "teams", "squads"],
-  Cycling: ["cycling", "gravel", "trail", "bike"],
-  Gaming: ["board game", "gaming", "strategy", "tabletop", "party games"],
-  "Tech meetups": [
-    "ai",
-    "llm",
-    "tech",
-    "buildathon",
-    "hackathon",
-    "coding",
-    "developers",
-    "ui",
-    "ux",
-    "open source",
-    "startup",
-  ],
-  "Board games": ["board game", "tabletop", "strategy", "rulebook"],
-  Photography: [
-    "photo",
-    "photography",
-    "35mm",
-    "analog",
-    "darkroom",
-    "camera",
-    "portrait",
-  ],
-  Film: ["film", "cinema", "screening", "documentary", "animation"],
-  Painting: ["creative", "ceramic", "workshop", "art", "visual"],
-  Pottery: ["pottery", "ceramics", "clay", "glazing", "kiln", "stoneware"],
-  Cooking: ["food", "street food", "cooking", "dumplings", "bao", "tasting", "pastry", "market"],
-  Coffee: ["coffee", "espresso", "matcha", "roastery", "cafe", "pour over"],
-  Nightlife: ["nightlife", "late night", "dj", "karaoke", "comedy", "techno", "lounge"],
-  Hiking: ["hike", "trail", "cliffs", "forest", "coastal", "outdoor"],
-  Travel: ["weekend escape", "coastal", "city", "walk", "lisbon", "porto", "barcelona"],
-  "Study groups": ["study", "co study", "pomodoro", "exam", "cafe"],
-  Networking: ["mixer", "networking", "founders", "startup", "pitch", "mentor"],
-  Volunteering: ["volunteer", "sustainability", "climate", "impact", "community"],
-  "Community events": ["community", "free", "communal", "social", "collective"],
-}
+const formatLocalIsoDate = (date: Date): string =>
+  `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
 
-type EventMatchResult = {
-  score: number
-  percent: number
-  isRecommended: boolean
-  matchedSignals: string[]
-}
+type Matches = ReturnType<typeof buildEventMatchMap>
 
-const scoreEventForProfile = (
-  event: EventItem,
-  profile: UserProfile,
-): { rawScore: number; matchedSignals: string[] } => {
-  const searchable = normalizeLookup(
-    `${event.title} ${event.category} ${event.tag} ${event.description} ${event.venue} ${event.location}`,
-  )
-  const titleTagText = normalizeLookup(
-    `${event.title} ${event.category} ${event.tag}`,
-  )
-  const matchedSignals: string[] = []
-  let rawScore = 0
-
-  const favoriteCategories = profile.favoriteCategories || []
-  let categoryPoints = 0
-  favoriteCategories.forEach((catLabel) => {
-    const mapping = categoryPreferenceMap[catLabel]
-    if (!mapping) return
-    const directCat = mapping.categories.includes(event.category)
-    const keywordHit = mapping.keywords.some((kw) =>
-      searchable.includes(normalizeLookup(kw)),
-    )
-    if (directCat) {
-      categoryPoints += 24
-      matchedSignals.push(catLabel)
-    } else if (keywordHit) {
-      categoryPoints += 12
-      matchedSignals.push(catLabel)
-    }
-  })
-  rawScore += Math.min(categoryPoints, 34)
-
-  const resolvedInterests = (profile.interests || [])
-    .map((item) =>
-      item === "Other" ? profile.customInterest.trim() : item,
-    )
-    .filter(Boolean)
-
-  let interestMatches = 0
-  let interestPoints = 0
-  resolvedInterests.forEach((interest) => {
-    const isCustom =
-      profile.customInterest.trim() &&
-      normalizeLookup(interest) === normalizeLookup(profile.customInterest.trim())
-    const mappedKeywords = interestKeywordMap[interest]
-    const tokens = mappedKeywords
-      ? mappedKeywords
-      : normalizeLookup(interest)
-          .split(" ")
-          .filter((token) => token.length >= 2)
-
-    const inTitleOrTag = tokens.some((kw) =>
-      titleTagText.includes(normalizeLookup(kw)),
-    )
-    const inBody = tokens.some((kw) =>
-      searchable.includes(normalizeLookup(kw)),
-    )
-    if (inTitleOrTag || inBody) {
-      interestMatches += 1
-      matchedSignals.push(interest)
-      const basePts =
-        interestMatches === 1
-          ? 19
-          : interestMatches === 2
-            ? 14
-            : interestMatches === 3
-              ? 10
-              : 6
-      interestPoints += basePts + (inTitleOrTag ? 4 : 0) + (isCustom ? 7 : 0)
-    }
-  })
-  rawScore += Math.min(interestPoints, 46)
-
-  const normalizedUserLocation = normalizeLookup(profile.location || "")
-  const normalizedEventLocation = normalizeLookup(
-    `${event.location} ${event.venue}`,
-  )
-  if (
-    normalizedUserLocation &&
-    normalizedEventLocation.includes(normalizedUserLocation)
-  ) {
-    rawScore += 10
-    matchedSignals.push(profile.location)
-  } else if (event.distance <= 3.0) {
-    rawScore += 6
-  } else if (event.distance <= 5.0) {
-    rawScore += 3
-  }
-
-  const vibeWords = normalizeLookup(`${profile.bio} ${profile.detail}`)
-    .split(" ")
-    .filter((word) => word.length >= 5)
-  const vibeHits = Array.from(new Set(vibeWords)).filter((word) =>
-    searchable.includes(word),
-  ).length
-  rawScore += Math.min(vibeHits * 2, 6)
-
-  if (event.price <= 15) {
-    rawScore += 2
-  }
-
-  const tieBreaker =
-    event.id.split("").reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 4
-  rawScore += tieBreaker
-
-  return { rawScore, matchedSignals: Array.from(new Set(matchedSignals)) }
-}
-
-const buildEventMatchMap = (
-  list: EventItem[],
-  profile: UserProfile,
-): Map<string, EventMatchResult> => {
-  const scored = list.map((event) => {
-    const { rawScore, matchedSignals } = scoreEventForProfile(event, profile)
-    const percent = Math.max(54, Math.min(98, Math.round(52 + rawScore * 0.5)))
-    return { event, rawScore, percent, matchedSignals }
-  })
-
-  const sorted = [...scored].sort(
-    (left, right) =>
-      right.percent - left.percent ||
-      right.rawScore - left.rawScore ||
-      right.event.buddyCount - left.event.buddyCount,
-  )
-
-  const recommendedIds = new Set<string>()
-  sorted.forEach((entry, index) => {
-    if (index < 8 && entry.percent >= 74) {
-      recommendedIds.add(entry.event.id)
-    }
-  })
-  if (recommendedIds.size < 4) {
-    sorted.slice(0, 4).forEach((entry) => {
-      if (entry.percent >= 62 || recommendedIds.size < 3) {
-        recommendedIds.add(entry.event.id)
-      }
-    })
-  }
-
-  const map = new Map<string, EventMatchResult>()
-  scored.forEach((entry) => {
-    map.set(entry.event.id, {
-      score: entry.rawScore,
-      percent: entry.percent,
-      isRecommended: recommendedIds.has(entry.event.id),
-      matchedSignals: entry.matchedSignals,
-    })
-  })
-  return map
-}
-
-const normalizeLookup = (value: string) =>
-  value
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim()
+// A shared anchor keeps each listing on the same day across reloads.
+const anchor = (() => {
+  const today = formatLocalIsoDate(getLocalTodayStart())
+  try {
+    const saved = localStorage.getItem("plug-calendar-anchor")
+    if (saved && /^\d{4}-\d{2}-\d{2}$/.test(saved)) return saved
+    localStorage.setItem("plug-calendar-anchor", today)
+  } catch { /* ephemeral demo */ }
+  return today
+})()
+const events = catalogFor(anchor, formatLocalIsoDate(getLocalTodayStart()))
 
 const matchesPersonNameOrUsernameSearch = (
   person: Person,
@@ -1289,14 +392,14 @@ const pastEvents: EventItem[] = [
     date: "Sun, 12 Apr",
     day: "12",
     time: "19:30–22:00",
-    venue: "Old Town Arts District",
-    location: "Old Town, Riverton",
+    venue: "Metaxourgeio Art Space",
+    location: "Metaxourgeio, Athens",
     price: 12,
     distance: 1.5,
     image:
       "https://images.unsplash.com/photo-1561214115-f2f134cc4912?auto=format&fit=crop&w=600&q=80",
     description:
-      "An after-hours stroll through independent contemporary galleries in Old Town, complete with artist Q&As, warm studio lighting, and relaxed small-group conversations.",
+      "An after-hours stroll through independent contemporary galleries in Metaxourgeio, complete with artist Q&As, warm studio lighting, and relaxed small-group conversations.",
     buddyCount: 22,
     tag: "Gallery & art",
     dateValue: "2026-04-12",
@@ -1309,7 +412,7 @@ const pastEvents: EventItem[] = [
     day: "29",
     time: "20:00–22:30",
     venue: "The Green Room",
-    location: "Riverside, Riverton",
+    location: "Pangrati, Athens",
     price: 18,
     distance: 2.3,
     image:
@@ -1325,11 +428,11 @@ const pastEvents: EventItem[] = [
 const people: Person[] = [
   {
     id: "maya",
-    name: "Maya Lin",
-    username: "mayalin",
-    email: "maya.lin@example.com",
+    name: "Maria Antoniou",
+    username: "mariaantoniou",
+    email: "maria.antoniou@example.com",
     age: 24,
-    location: "Riverton",
+    location: "Athens",
     image:
       "https://images.unsplash.com/photo-1769535855703-f24f1c9a4d7d?auto=format&fit=crop&w=800&q=85",
     photos: [
@@ -1339,18 +442,18 @@ const people: Person[] = [
     ],
     bio: "Illustrator, amateur drummer, and devoted finder of tiny music venues.",
     detail:
-      "I moved to Riverton last year and I'm slowly working through every independent venue in the city. Usually early, always by the front.",
+      "I moved to Athens last year and I'm slowly working through every independent venue in the city. Usually early, always by the front.",
     interests: ["Indie music", "Coffee", "Photography", "Other"],
     customInterest: "Vinyl swap nights",
     favoriteCategories: ["Music & concerts", "Workshops & classes"],
   },
   {
     id: "leo",
-    name: "Leo Bennett",
-    username: "leobennett",
-    email: "leo.bennett@example.com",
+    name: "Leonidas Nikolaou",
+    username: "leonidasnikolaou",
+    email: "leonidas.nikolaou@example.com",
     age: 26,
-    location: "Riverton",
+    location: "Athens",
     image:
       "https://images.unsplash.com/photo-1781935781399-9044dabd12db?auto=format&fit=crop&w=800&q=85",
     photos: [
@@ -1358,7 +461,7 @@ const people: Person[] = [
       "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=800&q=85",
       "https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=800&q=85",
     ],
-    bio: "New to Riverton. Into live music, climbing, and finding the best late-night food.",
+    bio: "New to Athens. Into live music, climbing, and finding the best late-night food.",
     detail:
       "Designer by day, playlist curator by night. Happy to meet at the venue or grab something nearby before the show.",
     interests: ["Live music", "Climbing", "Cooking", "Electronic music"],
@@ -1366,11 +469,11 @@ const people: Person[] = [
   },
   {
     id: "nora",
-    name: "Nora Vega",
-    username: "noravega",
-    email: "nora.vega@example.com",
+    name: "Eleni Vasileiou",
+    username: "elenivasileiou",
+    email: "eleni.vasileiou@example.com",
     age: 23,
-    location: "Riverton",
+    location: "Thessaloniki",
     image:
       "https://images.unsplash.com/photo-1553543195-2416c71a4fd1?auto=format&fit=crop&w=800&q=85",
     photos: [
@@ -1387,11 +490,11 @@ const people: Person[] = [
   },
   {
     id: "sam",
-    name: "Samir Patel",
-    username: "samirpatel",
-    email: "samir.patel@example.com",
+    name: "Giorgos Makris",
+    username: "giorgosmakris",
+    email: "giorgos.makris@example.com",
     age: 27,
-    location: "Riverton",
+    location: "Ioannina",
     image:
       "https://images.unsplash.com/photo-1726140871824-5092b960af0e?auto=format&fit=crop&w=800&q=85",
     photos: [
@@ -1407,11 +510,11 @@ const people: Person[] = [
   },
   {
     id: "chloe",
-    name: "Chloe Park",
-    username: "chloepark",
-    email: "chloe.park@example.com",
+    name: "Chloi Ralli",
+    username: "chloiralli",
+    email: "chloi.ralli@example.com",
     age: 23,
-    location: "Riverton",
+    location: "Athens",
     image:
       "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=800&q=85",
     photos: [
@@ -1421,17 +524,17 @@ const people: Person[] = [
     ],
     bio: "Ceramics studio assistant, indie gig regular, and weekend espresso tinkerer.",
     detail:
-      "Half my week goes into wheel-throwing mugs, the other half into tiny acoustic rooms around Old Town.",
+      "Half my week goes into wheel-throwing mugs, the other half into tiny acoustic rooms around Psyrri.",
     interests: ["Pottery", "Indie music", "Photography", "Coffee"],
     favoriteCategories: ["Workshops & classes", "Music & concerts"],
   },
   {
     id: "ethan",
-    name: "Ethan Brooks",
-    username: "ethanbrooks",
-    email: "ethan.brooks@example.com",
+    name: "Nikos Georgiou",
+    username: "nikosgeorgiou",
+    email: "nikos.georgiou@example.com",
     age: 25,
-    location: "Riverton",
+    location: "Rhodes",
     image:
       "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=800&q=85",
     photos: [
@@ -1448,11 +551,11 @@ const people: Person[] = [
   },
   {
     id: "sofia",
-    name: "Sofia Alvarez",
-    username: "sofiaalvarez",
-    email: "sofia.alvarez@example.com",
+    name: "Sofia Pappa",
+    username: "sofiapappa",
+    email: "sofia.pappa@example.com",
     age: 22,
-    location: "Riverton",
+    location: "Larissa",
     image:
       "https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=800&q=85",
     photos: [
@@ -1468,11 +571,11 @@ const people: Person[] = [
   },
   {
     id: "marcus",
-    name: "Marcus Reed",
-    username: "marcusreed",
-    email: "marcus.reed@example.com",
+    name: "Markos Dimitriou",
+    username: "markosdimitriou",
+    email: "markos.dimitriou@example.com",
     age: 26,
-    location: "Rotterdam",
+    location: "Thessaloniki",
     image:
       "https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&w=800&q=85",
     photos: [
@@ -1488,11 +591,11 @@ const people: Person[] = [
   },
   {
     id: "hana",
-    name: "Hana Kobayashi",
-    username: "hanakobayashi",
-    email: "hana.kobayashi@example.com",
+    name: "Katerina Iordanou",
+    username: "katerinaiordanou",
+    email: "katerina.iordanou@example.com",
     age: 24,
-    location: "Amsterdam",
+    location: "Xanthi",
     image:
       "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=800&q=85",
     photos: [
@@ -1500,7 +603,7 @@ const people: Person[] = [
       "https://images.unsplash.com/photo-1529626455594-4ff0802cfb7e?auto=format&fit=crop&w=800&q=85",
       "https://images.unsplash.com/photo-1517245386807-bb43f82c33c4?auto=format&fit=crop&w=800&q=85",
     ],
-    bio: "Product designer sketching in tram cafés and hunting for clay and game nights.",
+    bio: "Product designer sketching in Old Town cafés and hunting for clay and game nights.",
     detail:
       "I love hands-on design jams, handmade ceramics, and welcoming tables where solo visitors feel right at home.",
     interests: ["Painting", "Pottery", "Board games", "Tech meetups"],
@@ -1508,11 +611,11 @@ const people: Person[] = [
   },
   {
     id: "kai",
-    name: "Kai Lindqvist",
-    username: "kailindqvist",
-    email: "kai.lindqvist@example.com",
+    name: "Kostas Papas",
+    username: "kostaspapas",
+    email: "kostas.papas@example.com",
     age: 25,
-    location: "Stockholm",
+    location: "Volos",
     image:
       "https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?auto=format&fit=crop&w=800&q=85",
     photos: [
@@ -1522,17 +625,17 @@ const people: Person[] = [
     ],
     bio: "Architecture postgrad chasing waterfront 5K sunsets and gravel forest loops.",
     detail:
-      "Big believer in conversational pace runs followed by cardamom buns and candid sunrise photos.",
+      "Big believer in conversational pace runs followed by warm cheese pies and candid sunrise photos.",
     interests: ["Running", "Cycling", "Hiking", "Photography"],
     favoriteCategories: ["Sports & fitness", "Outdoor & adventure"],
   },
   {
     id: "priya",
-    name: "Priya Nair",
-    username: "priyanair",
-    email: "priya.nair@example.com",
+    name: "Ioanna Karagianni",
+    username: "ioannakaragianni",
+    email: "ioanna.karagianni@example.com",
     age: 24,
-    location: "Berlin",
+    location: "Patra",
     image:
       "https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?auto=format&fit=crop&w=800&q=85",
     photos: [
@@ -1548,11 +651,11 @@ const people: Person[] = [
   },
   {
     id: "lucas",
-    name: "Lucas Moreau",
-    username: "lucasmoreau",
-    email: "lucas.moreau@example.com",
+    name: "Loukas Andreou",
+    username: "loukasandreou",
+    email: "loukas.andreou@example.com",
     age: 23,
-    location: "Lisbon",
+    location: "Kavala",
     image:
       "https://images.unsplash.com/photo-1501196354995-cbb51c65aaea?auto=format&fit=crop&w=800&q=85",
     photos: [
@@ -1560,7 +663,7 @@ const people: Person[] = [
       "https://images.unsplash.com/photo-1463453091185-61582044d556?auto=format&fit=crop&w=800&q=85",
       "https://images.unsplash.com/photo-1524368535928-5b5e00ddc76b?auto=format&fit=crop&w=800&q=85",
     ],
-    bio: "Exchange student hopping between rooftop acoustic gigs and weekend coastal trains.",
+    bio: "Exchange student hopping between rooftop acoustic gigs and weekend trips to Thasos.",
     detail:
       "Collecting indie festival wristbands and small-room gigs across Europe—say hi if you love live harmonies.",
     interests: ["Indie music", "Live music", "Travel", "Coffee"],
@@ -1568,11 +671,11 @@ const people: Person[] = [
   },
   {
     id: "zoe",
-    name: "Zoe Carter",
-    username: "zoecarter",
-    email: "zoe.carter@example.com",
+    name: "Zoi Manoli",
+    username: "zoimanoli",
+    email: "zoi.manoli@example.com",
     age: 22,
-    location: "Barcelona",
+    location: "Xania",
     image:
       "https://images.unsplash.com/photo-1508214751196-bcfd4ca60f91?auto=format&fit=crop&w=800&q=85",
     photos: [
@@ -1589,11 +692,11 @@ const people: Person[] = [
   },
   {
     id: "mateo",
-    name: "Mateo Silva",
-    username: "mateosilva",
-    email: "mateo.silva@example.com",
+    name: "Manolis Vrettos",
+    username: "manolisvrettos",
+    email: "manolis.vrettos@example.com",
     age: 27,
-    location: "Porto",
+    location: "Ioannina",
     image:
       "https://images.unsplash.com/photo-1522075469751-3a6694fb2f61?auto=format&fit=crop&w=800&q=85",
     photos: [
@@ -1603,17 +706,17 @@ const people: Person[] = [
     ],
     bio: "Audio engineer crate-digging for nu-jazz records and late-night vinyl sets.",
     detail:
-      "Happiest in warm basement listening rooms, riverside food markets, or comparing favorite synthesizers.",
+      "Happiest in warm basement listening rooms, lakeside food markets, or comparing favorite synthesizers.",
     interests: ["Electronic music", "Jazz", "Nightlife", "Live music"],
     favoriteCategories: ["Nightlife", "Music & concerts"],
   },
   {
     id: "lena",
-    name: "Lena Becker",
-    username: "lenabecker",
-    email: "lena.becker@example.com",
+    name: "Lena Kourti",
+    username: "lenakourti",
+    email: "lena.kourti@example.com",
     age: 21,
-    location: "Riverton",
+    location: "Rethymno",
     image:
       "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=800&q=85",
     photos: [
@@ -1623,17 +726,17 @@ const people: Person[] = [
     ],
     bio: "Media undergrad looking for focused Pomodoro study buddies and courtyard film nights.",
     detail:
-      "Usually planted in Chapter House Café with headphones on, then sneaking out for Riverton indie shows.",
+      "Usually planted in a café by the Venetian harbour with headphones on, then sneaking out for Rethymno indie shows.",
     interests: ["Study groups", "Film", "Indie music", "Community events"],
     favoriteCategories: ["Study & learning", "Film & culture"],
   },
   {
     id: "devon",
-    name: "Devon Okafor",
-    username: "devonokafor",
-    email: "devon.okafor@example.com",
+    name: "Dimitris Alexiou",
+    username: "dimitrisalexiou",
+    email: "dimitris.alexiou@example.com",
     age: 26,
-    location: "London",
+    location: "Heraklion",
     image:
       "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=800&q=85",
     photos: [
@@ -1858,16 +961,6 @@ const scorePersonForProfile = (
   }
 }
 
-const pad2 = (value: number) => String(value).padStart(2, "0")
-
-const getLocalTodayStart = (): Date => {
-  const now = new Date()
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate())
-}
-
-const formatLocalIsoDate = (date: Date): string =>
-  `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
-
 const getLocalTodayIso = (): string => formatLocalIsoDate(getLocalTodayStart())
 
 const parseIsoLocalDate = (isoDate: string): Date => {
@@ -1896,6 +989,23 @@ function useLocalTodayIso(): string {
   }, [todayIso])
 
   return todayIso
+}
+
+function matchesQuickDate(
+  filter: string,
+  date: string,
+  time: string,
+  today: Date,
+): boolean {
+  if (filter === "Tonight") {
+    return date === formatLocalIsoDate(today) && Number(time.split(":")[0]) >= 18
+  }
+  // The current week ends on Sunday, including when today is Sunday.
+  const sunday = new Date(today)
+  sunday.setDate(today.getDate() + (7 - today.getDay()) % 7)
+  const saturday = new Date(sunday)
+  saturday.setDate(sunday.getDate() - 1)
+  return date === formatLocalIsoDate(saturday) || date === formatLocalIsoDate(sunday)
 }
 
 const resolveEventIsoDate = (
@@ -1946,7 +1056,7 @@ const isEventPast = (
   event: EventItem,
   todayStart = getLocalTodayStart(),
 ): boolean =>
-  parseEventLocalDate(event, todayStart).getTime() < todayStart.getTime()
+  interval({...event,dateValue:resolveEventIsoDate(event,todayStart)})[1] <= Math.max(todayStart.getTime(),Date.now())
 
 const parseEventStartMinutes = (timeStr: string): number => {
   const match = timeStr.match(/(\d{1,2}):(\d{2})/)
@@ -2018,9 +1128,10 @@ const mergeAttendedEventHistory = (
   )
 }
 
+let namespace = ""
 const safeSetLocalStorage = (key: string, value: string): boolean => {
   try {
-    localStorage.setItem(key, value)
+    localStorage.setItem(namespace+key, value)
     return true
   } catch {
     return false
@@ -2029,7 +1140,7 @@ const safeSetLocalStorage = (key: string, value: string): boolean => {
 
 const safeGetLocalStorage = (key: string): string | null => {
   try {
-    return localStorage.getItem(key)
+    return localStorage.getItem(namespace+key)
   } catch {
     return null
   }
@@ -2037,7 +1148,7 @@ const safeGetLocalStorage = (key: string): string | null => {
 
 const safeSetSessionStorage = (key: string, value: string): boolean => {
   try {
-    sessionStorage.setItem(key, value)
+    sessionStorage.setItem(namespace+key, value)
     return true
   } catch {
     return false
@@ -2046,7 +1157,7 @@ const safeSetSessionStorage = (key: string, value: string): boolean => {
 
 const safeGetSessionStorage = (key: string): string | null => {
   try {
-    return sessionStorage.getItem(key)
+    return sessionStorage.getItem(namespace+key)
   } catch {
     return null
   }
@@ -2190,7 +1301,7 @@ const buildGoogleCalendarUrl = (event: EventItem): string => {
 const initialMessages: Message[] = [
   {
     id: 1,
-    text: "Hey Alex! Glad we matched for The Maple Tones.",
+    text: "Hey Alexandra! Glad we matched for The Maple Tones.",
     mine: false,
     time: "18:42",
   },
@@ -2444,6 +1555,7 @@ function BottomNav({
       {items.map((item) => (
         <button
           key={item.screen}
+          aria-current={active === item.screen ? "page" : undefined}
           className={active === item.screen ? "active" : ""}
           onClick={() => navigate(item.screen)}
         >
@@ -2501,7 +1613,7 @@ function Welcome({
           <div>
             <small>Find a buddy</small>
             <strong>28 people want to go</strong>
-            <p>The Maple Tones · Friday</p>
+            <p>The Maple Tones · {events[0].date}</p>
           </div>
         </div>
         <div className="welcome-quote">
@@ -2575,11 +1687,13 @@ function AuthScreen({
     event.preventDefault()
     setSubmitted(true)
     if (formValid) {
+      if (!signingUp) {
+        complete({email: email.trim()})
+        return
+      }
       complete({
-        name: signingUp ? displayName.trim() : undefined,
-        username: signingUp
-          ? username.trim().replace(/^@/, "")
-          : undefined,
+        name: displayName.trim(),
+        username: username.trim().replace(/^@/, ""),
         email: email.trim(),
         profilePhoto: profilePhoto || undefined,
         age: Number(age),
@@ -2629,7 +1743,7 @@ function AuthScreen({
           </p>
         </div>
         <form className="auth-form" onSubmit={submit} noValidate>
-          <p className="required-note"><b>*</b> Required fields</p>
+          <p className="required-note">Local demo · Use fictional details and a test password. <b>*</b> Required fields</p>
           {signingUp && (
             <>
               <div className="auth-identity-row">
@@ -2709,7 +1823,7 @@ function AuthScreen({
           <label>
             <span className="auth-label-row">
               <span className="field-label">Password <b>*</b></span>
-              {!signingUp && <button type="button">Forgot password?</button>}
+              {!signingUp && <small>Demo only · Any test password</small>}
             </span>
             <span className={`auth-input ${submitted && (signingUp ? !passwordValid : !password) ? "field-error" : ""}`}>
               <Icon name="lock" size={18} />
@@ -2940,33 +2054,10 @@ function AuthScreen({
         <div className="auth-divider"><span>or</span></div>
         <button
           className="social-auth-button"
-          onClick={() =>
-            complete({
-              name: displayName.trim() || profile.name,
-              username:
-                username.trim().replace(/^@/, "") || profile.username,
-              email: email.trim() || profile.email,
-              profilePhoto: profilePhoto || undefined,
-              age: Number(age) >= 18 ? Number(age) : profile.age,
-              location: location.trim() || profile.location,
-              bio: bio.trim() || profile.bio,
-              detail: detail.trim() || profile.detail,
-              interests: selectedInterests.length
-                ? selectedInterests
-                : profile.interests,
-              favoriteCategories: selectedCategories.length
-                ? selectedCategories
-                : profile.favoriteCategories,
-              customInterest: selectedInterests.includes("Other")
-                ? customInterest.trim()
-                : selectedInterests.length
-                  ? ""
-                  : profile.customInterest,
-            })
-          }
+          onClick={() => complete({email:defaultUserProfile.email,demo:true})}
         >
-          <span aria-hidden="true">G</span>
-          Continue with Google
+          <Icon name="user" />
+          Continue with demo profile
         </button>
         <p className="auth-switch">
           {signingUp ? "Already on PLUG?" : "New to PLUG?"}
@@ -3038,7 +2129,7 @@ function ChangePassword({
             Account security
           </div>
           <h1>Choose a new <em>password.</em></h1>
-          <p>Use at least eight characters and keep it unique to PLUG.</p>
+          <p>Demo only. This checks the form without changing any credentials.</p>
         </div>
         <form
           className="auth-form"
@@ -3048,7 +2139,7 @@ function ChangePassword({
             if (valid) complete()
           }}
         >
-          <p className="required-note"><b>*</b> Required fields</p>
+          <p className="required-note">Local demo · Use fictional details and a test password. <b>*</b> Required fields</p>
           {fields.map((field) => (
             <label key={field.key}>
               <span className="field-label">{field.label} <b>*</b></span>
@@ -3086,7 +2177,7 @@ function ChangePassword({
               {submitted && field.error && <small>{field.error}</small>}
             </label>
           ))}
-          <Button type="submit">Update password <Icon name="check" /></Button>
+          <Button type="submit">Check form <Icon name="check" /></Button>
         </form>
       </main>
     </div>
@@ -3145,25 +2236,30 @@ function ShareEventSheet({
   send: (ids: string[]) => void
 }) {
   const [selected, setSelected] = useState<string[]>([])
+  const invitation=[event.title,event.date+" · "+event.time,event.venue+", "+event.location,event.booking,externalLink(event.bookingUrl),"Let me know if you want to go together!"].filter(Boolean).join("\n")
   return (
     <div className="sheet-layer" onClick={close}>
       <section className="share-sheet" onClick={(click) => click.stopPropagation()}>
         <span className="sheet-handle" />
         <div className="sheet-heading">
           <div>
-            <small>Send through PLUG</small>
-            <h2>Share with friends</h2>
+            <small>Group plan · Local demo</small>
+            <h2>Invite friends</h2>
           </div>
           <button onClick={close}><Icon name="close" /></button>
         </div>
         <div className="share-event-preview">
-          <img src={event.image} alt="" />
+          <img loading="lazy" src={event.image} alt="" onError={handleEventImageError} />
           <span>
             <strong>{event.title}</strong>
             <p>{event.date} · {event.venue}</p>
           </span>
         </div>
-        <p className="share-helper">Choose one or more friends.</p>
+        <details className="plan-panel">
+          <summary>Copy an invitation for another app</summary>
+          <textarea aria-label="Invitation text" readOnly rows={5} value={invitation} onFocus={e=>e.target.select()}/>
+        </details>
+        <p className="share-helper">Choose friends to add the event to their demo chats. No bookings are made.</p>
         <div className="share-friend-list">
           {friends.map((friend) => {
             const active = selected.includes(friend.id)
@@ -3188,7 +2284,7 @@ function ShareEventSheet({
         </div>
         <Button disabled={!selected.length} onClick={() => send(selected)}>
           <Icon name="send" size={17} />
-          Send event{selected.length > 1 ? ` to ${selected.length} friends` : ""}
+          Invite{selected.length > 1 ? ` ${selected.length} friends` : ""}
         </Button>
       </section>
     </div>
@@ -3196,6 +2292,8 @@ function ShareEventSheet({
 }
 
 function NotificationsScreen({
+  notices,
+  reminders,groups,listings,
   back,
   requests,
   accept,
@@ -3208,6 +2306,10 @@ function NotificationsScreen({
   openMatch,
 }: {
   back: () => void
+  notices:EventNotice[]
+  reminders: EventItem[]
+  listings: EventItem[]
+  groups: Record<string,string[]>
   requests: Person[]
   accept: (id: string) => void
   decline: (id: string) => void
@@ -3228,6 +2330,25 @@ function NotificationsScreen({
           <p>Friend updates, event invitations, and messages all live here.</p>
         </div>
         <div className="notification-list">
+          {notices.map((notice,index)=>{
+            const listing=listings.find(e=>e.id===notice.id)
+            return <button key={notice.id+":"+index} className="notification-item event-update" disabled={!listing} onClick={()=>listing && openEvent(listing)}>
+              <Icon name="info"/>
+              <div><small>Organizer update</small><strong>{notice.title}</strong>
+              {notice.lines.map(line=><p key={line}>{line}</p>)}</div>
+              {listing && <Icon name="chevron"/>}
+            </button>
+          })}
+          {reminders.map(e=><button key={e.id} className="notification-item" onClick={()=>openEvent(e)}>
+            <Icon name="calendar"/><div><strong>{e.title}</strong>
+            <p>{e.date} · {e.time} · {e.venue}</p>
+            <small>{reminders.some(other=>overlaps(e,other))?"Calendar conflict":interval(e)[0]<=Date.now()?"Happening now":interval(e)[0]-Date.now()<86400000?"Starts within 24 hours":"Upcoming plan"}</small></div>
+          </button>)}
+          {listings.filter(e=>groups[e.id]?.length && !isEventPast(e)).map(e=>
+            <button className="notification-item" key={"group"+e.id} onClick={()=>openEvent(e)}>
+              <Icon name="users"/><div><strong>Group plan · {e.title}</strong><p>Invited {people.filter(p=>groups[e.id].includes(p.id)).map(p=>p.name).join(", ")}</p></div>
+            </button>)}
+
           {matched && (
             <button className="notification-item match-notification unread" onClick={openMatch}>
               <span className="notification-icon"><Icon name="heart" /></span>
@@ -3253,50 +2374,10 @@ function NotificationsScreen({
               </div>
             </article>
           ))}
-          <button className="notification-item" onClick={() => openPerson(people[3])}>
-            <img src={people[3].image} alt="" />
-            <div>
-              <p><strong>Sam accepted your friend request.</strong></p>
-              <small>8 min ago · You’re now friends</small>
-            </div>
-            <Icon name="chevron" />
-          </button>
-          <button className="notification-item" onClick={() => openEvent(events[0])}>
-            <img src={people[0].image} alt="" />
-            <div>
-              <p><strong>Maya</strong> is going to The Maple Tones.</p>
-              <small>12 min ago · Friend activity</small>
-            </div>
-            <Icon name="chevron" />
-          </button>
-          <button className="notification-item unread" onClick={() => openEvent(events[3])}>
-            <span className="notification-icon"><Icon name="ticket" /></span>
-            <div>
-              <p><strong>Event invitation:</strong> Maya invited you to Riverside Makers Market.</p>
-              <small>35 min ago</small>
-            </div>
-            <Icon name="chevron" />
-          </button>
-          <button className="notification-item" onClick={() => openEvent(events[2])}>
-            <span className="notification-icon"><Icon name="share" /></span>
-            <div>
-              <p><strong>Leo shared an event:</strong> Pottery for Beginners.</p>
-              <small>1 hr ago</small>
-            </div>
-            <Icon name="chevron" />
-          </button>
-          <button className="notification-item" onClick={() => openEvent(events[0])}>
-            <span className="notification-icon"><Icon name="info" /></span>
-            <div>
-              <p><strong>Event update:</strong> Doors now open at 19:30 for The Maple Tones.</p>
-              <small>2 hrs ago</small>
-            </div>
-            <Icon name="chevron" />
-          </button>
           <button className="notification-item unread" onClick={openMessages}>
             <img src={people[1].image} alt="" />
             <div>
-              <p><strong>Leo sent a new message.</strong></p>
+              <p><strong>{people[1].name.split(" ")[0]} sent a new message.</strong></p>
               <small>3 hrs ago · Messages</small>
             </div>
             <Icon name="chevron" />
@@ -3662,7 +2743,6 @@ function EventCard({
   onOpen,
   onShare,
   featured = false,
-  recommendationBadge = false,
   matchPercent,
 }: {
   event: EventItem
@@ -3671,7 +2751,6 @@ function EventCard({
   onOpen: () => void
   onShare?: () => void
   featured?: boolean
-  recommendationBadge?: boolean
   matchPercent?: number
 }) {
   return (
@@ -3681,12 +2760,13 @@ function EventCard({
     >
       <div className="event-image">
         <img
+          loading="lazy"
           src={event.image}
           alt={event.title}
           onError={handleEventImageError}
         />
         <span className="match-tag">
-          <Icon name="spark" size={13} />
+          {(featured || matchPercent !== undefined) && <Icon name="spark" size={13} />}
           {matchPercent !== undefined
             ? `${matchPercent}% match · ${event.tag}`
             : event.tag}
@@ -3722,19 +2802,11 @@ function EventCard({
         <div>
           <div className="event-label-row">
             <span className="category">{event.category}</span>
-            {recommendationBadge && (
-              <span className="recommended-result-badge">
-                <Icon name="spark" size={10} />
-                {matchPercent !== undefined
-                  ? `Recommended · ${matchPercent}%`
-                  : "Recommended"}
-              </span>
-            )}
           </div>
           <h3>{event.title}</h3>
           <p>
             <Icon name="pin" size={14} />
-            {event.venue} · {event.location.split(",")[0]}
+            {event.venue} · {event.location}
           </p>
           <div className="event-foot">
             <span>{event.price === 0 ? "Free" : `€${event.price}`}</span>
@@ -3751,6 +2823,7 @@ function EventCard({
 }
 
 function HomeDashboard({
+  eventMatchMap,
   eventsList,
   going,
   friends,
@@ -3767,6 +2840,7 @@ function HomeDashboard({
   openEvent: (event: EventItem) => void
   navigate: (screen: Screen) => void
   share: (event: EventItem) => void
+  eventMatchMap: Matches
   hasNotifications: boolean
   unread: boolean
   profile: UserProfile
@@ -3791,14 +2865,14 @@ function HomeDashboard({
         eventsList.filter((event) => going.includes(event.id)),
         todayStart,
       ),
-    [eventsList, going, todayStart],
+    [eventsList, going, todayStart, eventMatchMap],
   )
   const visibleAttending = showAllAttending
     ? upcomingAttending
     : upcomingAttending.slice(0, 1)
 
   const allAttendedHistory = useMemo(
-    () => mergeAttendedEventHistory(attendedEvents, pastEvents, todayStart),
+    () => mergeAttendedEventHistory(attendedEvents, namespace ? [] : pastEvents, todayStart),
     [attendedEvents, todayStart],
   )
 
@@ -3884,12 +2958,10 @@ function HomeDashboard({
     setSelectedCalendarDate(null)
   }
 
-  const activeEvents = useMemo(() => {
-    const upcoming = eventsList.filter((event) => !isEventPast(event, todayStart))
-    return upcoming.length ? upcoming : eventsList
-  }, [eventsList, todayStart])
+  const activeEvents = eventsList.filter(event=>!isEventPast(event,todayStart))
 
-  const friendActivity = friends.slice(0, 3).map((friend, index) => ({
+  const picks = rankedPicks(activeEvents, eventMatchMap).slice(0, 2)
+  const friendActivity = friends.slice(0, Math.min(3,activeEvents.length)).map((friend, index) => ({
     friend,
     event: activeEvents[index % activeEvents.length],
     action:
@@ -3956,7 +3028,7 @@ function HomeDashboard({
                 {visibleAttending.map((event) => (
                   <article key={event.id}>
                     <button onClick={() => openEvent(event)}>
-                      <img src={event.image} alt="" />
+                      <img loading="lazy" src={event.image} alt="" onError={handleEventImageError} />
                       <span>
                         <small>{event.date} · {event.category}</small>
                         <strong>{event.title}</strong>
@@ -4029,19 +3101,20 @@ function HomeDashboard({
         <section className="dashboard-section">
           <div className="section-heading">
             <div>
-              <span className="home-section-label">Trending now</span>
-              <h2>Popular events</h2>
+              <span className="home-section-label">Based on your preferences</span>
+              <h2>Recommended for you</h2>
             </div>
             <button onClick={() => navigate("explore")}>Explore all</button>
           </div>
+          {!picks.length && <p>No new local listings. Explore all cities to browse further afield.</p>}
           <div className="dashboard-popular-grid">
-            {activeEvents.slice(0, 2).map((event) => (
+            {picks.map((event) => (
               <article key={event.id}>
                 <button onClick={() => openEvent(event)}>
-                  <img src={event.image} alt="" />
-                  <span>{event.category}</span>
+                  <img loading="lazy" src={event.image} alt="" onError={handleEventImageError} />
+                  <span>{event.category} · {eventMatchMap.get(event.id)?.percent}% match</span>
                   <h3>{event.title}</h3>
-                  <p>{event.date} · {event.location.split(",")[0]}</p>
+                  <p>{event.date} · {event.location}</p>
                   <small><Icon name="users" size={12} /> {event.buddyCount} attending</small>
                 </button>
                 <button onClick={() => share(event)} aria-label="Share event">
@@ -4164,7 +3237,7 @@ function HomeDashboard({
                         className="home-calendar-preview-open"
                         onClick={() => openEvent(event)}
                       >
-                        <img src={event.image} alt="" />
+                        <img loading="lazy" src={event.image} alt="" onError={handleEventImageError} />
                         <span>
                           <strong>{event.title}</strong>
                           <small>{event.time} · {event.venue}</small>
@@ -4185,759 +3258,13 @@ function HomeDashboard({
   )
 }
 
-function Home({
-  saved,
-  going,
-  eventsList,
-  blocked,
-  friends,
-  toggleSaved,
-  friendStatus,
-  friendAction,
-  openPerson,
-  openEvent,
-  navigate,
-  unread,
-  profile,
-  resultsOnly = false,
-}: {
-  saved: string[]
-  going: string[]
-  eventsList: EventItem[]
-  blocked: string[]
-  friends: string[]
-  toggleSaved: (id: string) => void
-  friendStatus: (id: string) => FriendshipStatus
-  friendAction: (id: string) => void
-  openPerson: (person: Person) => void
-  openEvent: (event: EventItem) => void
-  navigate: (screen: Screen) => void
-  unread: boolean
-  profile: UserProfile
-  resultsOnly?: boolean
-}) {
-  const [activeVibe, setActiveVibe] = useState("All")
-  const [filterOpen, setFilterOpen] = useState(false)
-  const [search, setSearch] = useState("")
-  const [searchMode, setSearchMode] = useState<"events" | "people">("events")
-  const [homeDate, setHomeDate] = useState(
-    resultsOnly ? "Pick a date" : "Tonight",
-  )
-  const [homeArea, setHomeArea] = useState("Near me")
-  const [locationSearch, setLocationSearch] = useState("")
-  const [radius, setRadius] = useState(resultsOnly ? 50 : 10)
-  const [budgetMin, setBudgetMin] = useState(0)
-  const [budgetMax, setBudgetMax] = useState(resultsOnly ? 100 : 60)
-  const [showAll, setShowAll] = useState(false)
-  const visiblePeople = people.filter((person) => !blocked.includes(person.id))
-  const categories: { label: string; icon: IconName }[] = [
-    { label: "All", icon: "compass" },
-    { label: "Music", icon: "spark" },
-    { label: "Nightlife", icon: "clock" },
-    { label: "Festivals", icon: "ticket" },
-    { label: "Art", icon: "compass" },
-    { label: "Sports", icon: "users" },
-    { label: "Workshops", icon: "plug" },
-    { label: "Food", icon: "heart" },
-    { label: "Other", icon: "more" },
-  ]
-  const todayIso = useLocalTodayIso()
-  const todayStart = useMemo(() => parseIsoLocalDate(todayIso), [todayIso])
-  const visibleEvents = useMemo(
-    () =>
-      eventsList.filter((event) => {
-        if (isEventPast(event, todayStart)) return false
-        const query =
-          searchMode === "events" ? search.trim().toLowerCase() : ""
-        const matchesSearch =
-          !query ||
-          `${event.title} ${event.category} ${event.venue} ${event.location}`
-            .toLowerCase()
-            .includes(query)
-        const categoryAliases: Record<string, string[]> = {
-          Art: ["Film", "Art"],
-          Food: ["Food"],
-          Sports: ["Sports"],
-        }
-        const matchesCategory =
-          activeVibe === "All" ||
-          event.category === activeVibe ||
-          (categoryAliases[activeVibe] || []).includes(event.category)
-        const searchedLocation = locationSearch.trim().toLowerCase()
-        const matchesLocation =
-          homeArea === "Search"
-            ? `${event.location} ${event.venue}`
-                .toLowerCase()
-                .includes(searchedLocation)
-            : homeArea === "Near me"
-              ? event.distance <= radius
-              : event.location.includes(homeArea)
-        const matchesBudget =
-          event.price >= budgetMin && event.price <= budgetMax
-        const matchesDate =
-          homeDate === "Pick a date" ||
-          (homeDate === "Tonight"
-            ? ["maple", "rooftop"].includes(event.id)
-            : ["maple", "pottery", "market"].includes(event.id))
-        return (
-          matchesSearch &&
-          matchesCategory &&
-          matchesLocation &&
-          matchesBudget &&
-          matchesDate
-        )
-      }),
-    [
-      activeVibe,
-      search,
-      locationSearch,
-      homeArea,
-      radius,
-      budgetMin,
-      budgetMax,
-      homeDate,
-      searchMode,
-      eventsList,
-      todayStart,
-    ],
-  )
-  const featuredEvent =
-    visibleEvents[0] ||
-    eventsList.find((event) => !isEventPast(event, todayStart)) ||
-    eventsList[0]
-  const upcomingEvents = useMemo(
-    () =>
-      splitAttendingEvents(
-        eventsList.filter((event) => going.includes(event.id)),
-        todayStart,
-      ).upcoming,
-    [eventsList, going, todayStart],
-  )
-  const peopleMatches = useMemo(() => {
-    if (searchMode !== "people") return []
-    const query = search.trim().toLowerCase()
-    const filtered = people.filter((person) => {
-      if (blocked.includes(person.id)) return false
-      if (!query && friendStatus(person.id) !== "none") return false
-      const resolvedInterests = personInterests(person)
-      return (
-        !query ||
-        `${person.name} @${person.username} ${person.location} ${person.bio} ${resolvedInterests.join(" ")} ${person.favoriteCategories.join(" ")}`
-          .toLowerCase()
-          .includes(query)
-      )
-    })
-    return filtered
-      .map((person) => ({
-        person,
-        match: scorePersonForProfile(
-          person,
-          profile,
-          going,
-          saved,
-          friends,
-          eventsList,
-        ),
-      }))
-      .sort(
-        (left, right) =>
-          right.match.score - left.match.score ||
-          left.person.name.localeCompare(right.person.name),
-      )
-  }, [
-    searchMode,
-    search,
-    blocked,
-    friends,
-    friendStatus,
-    profile,
-    going,
-    saved,
-    eventsList,
-  ])
-  const revealAll = () => {
-    setShowAll(true)
-    window.setTimeout(
-      () =>
-        document
-          .getElementById("home-results")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" }),
-      50,
-    )
-  }
-  const submitSearch = () => {
-    if (searchMode === "events" && search.trim()) revealAll()
-  }
-  return (
-    <div className="screen home-screen">
-      <header className="home-header">
-        <Logo />
-        <div className="home-actions">
-          <button
-            className="notification-button"
-            onClick={() => navigate("notifications")}
-            aria-label="Notifications"
-          >
-            <Icon name="bell" />
-            <i />
-          </button>
-          <button
-            className="avatar-button"
-            onClick={() => navigate("profile")}
-            aria-label="Open profile"
-          >
-            {profile.primaryPhoto ? (
-              <img src={profile.primaryPhoto} alt="" />
-            ) : (
-              profileInitials(profile.name)
-            )}
-          </button>
-        </div>
-      </header>
-      <main>
-        <section className="home-intro">
-          <span>Hey, {profile.name.split(" ")[0]}</span>
-          <h1>
-            Ready to make
-            <br />some <em>plans?</em>
-          </h1>
-        </section>
-        <div className="native-search">
-          <Icon name="search" />
-          <input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") submitSearch()
-            }}
-            placeholder={
-              searchMode === "events"
-                ? "Search events, artists or venues"
-                : "Search people by name or interests"
-            }
-          />
-          <button onClick={() => setFilterOpen(true)} aria-label="Open filters">
-            <Icon name="tune" size={17} />
-          </button>
-        </div>
-        <div className="search-mode-toggle">
-          <button
-            className={searchMode === "events" ? "active" : ""}
-            onClick={() => {
-              setSearchMode("events")
-              setSearch("")
-            }}
-          >
-            <Icon name="ticket" size={14} />
-            Events
-          </button>
-          <button
-            className={searchMode === "people" ? "active" : ""}
-            onClick={() => {
-              setSearchMode("people")
-              setSearch("")
-            }}
-          >
-            <Icon name="users" size={14} />
-            People
-          </button>
-        </div>
-        {searchMode === "people" && peopleMatches.length > 0 && (
-          <section className="people-search-results">
-            <div className="people-search-heading">
-              <span>{search.trim() ? "People on PLUG" : "Suggested for you"}</span>
-              <small>{peopleMatches.length} found</small>
-            </div>
-            {peopleMatches.map(({ person, match }) => {
-              const status = friendStatus(person.id)
-              const resolvedInterests = personInterests(person)
-              return (
-                <div className="people-search-row" key={person.id}>
-                  <button
-                    className="people-result-avatar"
-                    onClick={() => openPerson(person)}
-                  >
-                    <img src={person.image} alt={person.name} />
-                  </button>
-                  <button
-                    className="people-result-copy"
-                    onClick={() => openPerson(person)}
-                  >
-                    <strong>{person.name}, {person.age}</strong>
-                    <small className="people-result-username">@{person.username} · {person.location}</small>
-                    <p>
-                      {match.score > 0
-                        ? match.matchReason
-                        : resolvedInterests.slice(0, 2).join(" · ")}
-                    </p>
-                  </button>
-                  <button
-                    className={status !== "none" ? "friends" : ""}
-                    onClick={() => friendAction(person.id)}
-                  >
-                    <Icon
-                      name={status === "friends" ? "check" : "user-plus"}
-                      size={13}
-                    />
-                    {status === "friends"
-                      ? "Friends"
-                      : status === "sent"
-                        ? "Request Sent"
-                        : status === "incoming"
-                          ? "Accept"
-                          : "Add Friend"}
-                  </button>
-                </div>
-              )
-            })}
-          </section>
-        )}
-        {searchMode === "people" && search.trim() && peopleMatches.length === 0 && (
-          <div className="people-search-empty">
-            <Icon name="search" />
-            <strong>No people found</strong>
-            <p>Try another name or interest.</p>
-          </div>
-        )}
-        <section className="vibe-section">
-          <div className="section-heading">
-            <h2>Explore vibes</h2>
-            <button onClick={() => navigate("explore")}>See all</button>
-          </div>
-          <div className="vibe-scroll">
-            {categories.map((category) => (
-              <button
-                key={category.label}
-                className={activeVibe === category.label ? "active" : ""}
-                onClick={() => {
-                  setActiveVibe(category.label)
-                  setShowAll(true)
-                }}
-              >
-                <span><Icon name={category.icon} size={17} /></span>
-                {category.label}
-              </button>
-            ))}
-          </div>
-        </section>
-        {!resultsOnly && (
-          <section className="home-upcoming">
-            <div className="section-heading">
-              <div>
-                <span className="home-section-label">Plans you've locked in</span>
-                <h2>Your upcoming events</h2>
-              </div>
-              {upcomingEvents.length > 0 && (
-                <button onClick={() => navigate("profile")}>View plans</button>
-              )}
-            </div>
-            {upcomingEvents.length ? (
-              <div className="upcoming-scroll">
-                {upcomingEvents.map((event) => (
-                  <article key={event.id} onClick={() => openEvent(event)}>
-                    <img src={event.image} alt={event.title} />
-                    <div>
-                      <span>
-                        <Icon name="check" size={12} />
-                        You're going
-                      </span>
-                      <h3>{event.title}</h3>
-                      <p>{event.date} · {event.venue}</p>
-                    </div>
-                    <Icon name="chevron" />
-                  </article>
-                ))}
-              </div>
-            ) : (
-              <button
-                className="upcoming-empty"
-                onClick={() => navigate("explore")}
-              >
-                <span><Icon name="calendar" /></span>
-                <div>
-                  <strong>No plans locked in yet</strong>
-                  <p>Find an event and tap “I'm going” to add it here.</p>
-                </div>
-                <Icon name="chevron" />
-              </button>
-            )}
-            <button
-              className="host-event-callout"
-              onClick={() => navigate("create-event")}
-            >
-              <span><Icon name="plus" /></span>
-              <div>
-                <strong>Create your own event</strong>
-                <p>Have a plan in mind? Bring your people together.</p>
-              </div>
-              <Icon name="chevron" />
-            </button>
-          </section>
-        )}
-        {!resultsOnly && <section className="featured-section">
-          <div className="section-heading">
-            <div>
-              <span className="home-section-label">Your main character moment</span>
-              <h2>Picked for tonight</h2>
-            </div>
-            <button onClick={() => navigate("explore")}>See all</button>
-          </div>
-          <article
-            className="hero-event"
-            onClick={() => openEvent(featuredEvent)}
-          >
-            <img src={featuredEvent.image} alt={featuredEvent.title} />
-            <div className="hero-event-shade" />
-            <div className="hero-event-top">
-              <span>
-                <Icon name="spark" size={13} />
-                Picked for you
-              </span>
-              <button
-                className={saved.includes(featuredEvent.id) ? "saved" : ""}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  toggleSaved(featuredEvent.id)
-                }}
-              >
-                <Icon name="heart" size={18} />
-              </button>
-            </div>
-            <div className="hero-event-copy">
-              <span>{featuredEvent.date} · {featuredEvent.time.split("–")[0]}</span>
-              <h2>{featuredEvent.title}</h2>
-              <p>
-                <Icon name="pin" size={14} />
-                {featuredEvent.venue}, {featuredEvent.location.split(",")[0]}
-              </p>
-              <div>
-                <span className="hero-price">
-                  {featuredEvent.price === 0 ? "Free" : `€${featuredEvent.price}`}
-                </span>
-                <span className="hero-people">
-                  <span className="tiny-faces">
-                    {visiblePeople.slice(0, 3).map((person) => (
-                      <span
-                        key={person.id}
-                        className="masked-avatar hero-tiny-avatar"
-                        aria-hidden="true"
-                      >
-                        {profileInitials(person.name)}
-                      </span>
-                    ))}
-                  </span>
-                  {visiblePeople.slice(0, 2).map((person) => person.name).join(", ")}
-                  {" "}+{Math.max(featuredEvent.buddyCount - 2, 1)} are going
-                </span>
-              </div>
-            </div>
-          </article>
-        </section>}
-        {!resultsOnly && <section className="for-you-section">
-          <div className="section-heading">
-            <div>
-              <span className="home-section-label">The algorithm gets you</span>
-              <h2>Recommended for You</h2>
-            </div>
-            <button onClick={() => navigate("explore")}>See all</button>
-          </div>
-          <div className="recommend-scroll">
-            {eventsList
-              .filter((event) => event.id !== featuredEvent.id)
-              .map((event) => ({
-                event,
-                match: buildEventMatchMap(eventsList, profile).get(event.id),
-              }))
-              .sort(
-                (left, right) =>
-                  (right.match?.percent ?? 0) - (left.match?.percent ?? 0),
-              )
-              .slice(0, 3)
-              .map(({ event, match }) => (
-                <article key={event.id} onClick={() => openEvent(event)}>
-                  <div className="recommend-image">
-                    <img
-                      src={event.image}
-                      alt={event.title}
-                      onError={handleEventImageError}
-                    />
-                    <span>{event.category}</span>
-                    <button
-                      className={saved.includes(event.id) ? "saved" : ""}
-                      onClick={(click) => {
-                        click.stopPropagation()
-                        toggleSaved(event.id)
-                      }}
-                    >
-                      <Icon name="heart" size={16} />
-                    </button>
-                  </div>
-                  <div className="recommend-copy">
-                    <span className="reason-label">
-                      <Icon name="spark" size={11} />
-                      {match?.matchedSignals.length
-                        ? `${match.percent}% match · ${match.matchedSignals[0]}`
-                        : `${match?.percent ?? 80}% match`}
-                    </span>
-                    <h3>{event.title}</h3>
-                    <p>{event.date} · {event.location.split(",")[0]}</p>
-                    <strong>{event.price === 0 ? "Free" : `€${event.price}`}</strong>
-                  </div>
-                  <FriendAttendance event={event} compact />
-                </article>
-              ))}
-          </div>
-        </section>}
-        {!resultsOnly && <section className="popular-section">
-          <div className="section-heading">
-            <div>
-              <span className="home-section-label">Everyone's talking about</span>
-              <h2>Popular this week</h2>
-            </div>
-            <button onClick={() => navigate("explore")}>View all</button>
-          </div>
-          <div className="weekly-list">
-            {(visibleEvents.length ? visibleEvents : eventsList)
-              .slice(-2)
-              .map((event, index) => (
-              <article key={event.id} onClick={() => openEvent(event)}>
-                <span className="trend-number">0{index + 1}</span>
-                <img src={event.image} alt={event.title} />
-                <div>
-                  <span>{event.category}</span>
-                  <h3>{event.title}</h3>
-                  <p>{event.date} · {event.venue}</p>
-                </div>
-                <Icon name="chevron" />
-              </article>
-              ))}
-          </div>
-        </section>}
-        {(showAll || resultsOnly) && (
-          <section className="home-results" id="home-results">
-            <div className="section-heading">
-              <div>
-                <span className="home-section-label">Your current filters</span>
-                <h2>All matching events</h2>
-              </div>
-              <button
-                onClick={() => {
-                  setActiveVibe("All")
-                  setSearch("")
-                  setLocationSearch("")
-                  setHomeArea("Near me")
-                  setRadius(10)
-                  setHomeDate("Pick a date")
-                  setBudgetMin(0)
-                  setBudgetMax(100)
-                }}
-              >
-                Reset
-              </button>
-            </div>
-            {visibleEvents.length ? (
-              visibleEvents.map((event) => (
-                <EventCard
-                  key={event.id}
-                  event={event}
-                  saved={saved.includes(event.id)}
-                  onSave={() => toggleSaved(event.id)}
-                  onOpen={() => openEvent(event)}
-                />
-              ))
-            ) : (
-              <EmptyState
-                icon="search"
-                title="No events match yet"
-                text="Try widening your radius, budget, or choosing another vibe."
-              />
-            )}
-          </section>
-        )}
-        {!resultsOnly && <section className="people-promo">
-          <div className="promo-orbits">
-            {visiblePeople.slice(0, 3).map((person) => (
-              <span
-                key={person.id}
-                className="masked-avatar promo-orbit-avatar"
-                aria-hidden="true"
-              >
-                {profileInitials(person.name)}
-              </span>
-            ))}
-          </div>
-          <div>
-            <span className="home-section-label">PLUG into your people</span>
-            <h2>Don't go alone.</h2>
-            <p>
-              Your next favorite memory might start with someone you haven't met yet.
-            </p>
-            <Button onClick={() => navigate("explore")}>
-              Find your people <Icon name="chevron" size={16} />
-            </Button>
-          </div>
-        </section>}
-      </main>
-      {filterOpen && (
-        <div className="sheet-layer" onClick={() => setFilterOpen(false)}>
-          <section
-            className="filter-sheet"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <span className="sheet-handle" />
-            <div className="sheet-heading">
-              <div>
-                <small>Make it your night</small>
-                <h2>Quick filters</h2>
-              </div>
-              <button onClick={() => setFilterOpen(false)}>
-                <Icon name="close" />
-              </button>
-            </div>
-            <label>
-              When
-              <div className="sheet-options">
-                {["Tonight", "This weekend", "Pick a date"].map((option) => (
-                  <button
-                    key={option}
-                    className={homeDate === option ? "active" : ""}
-                    onClick={() => setHomeDate(option)}
-                  >
-                    {option}
-                  </button>
-                ))}
-              </div>
-            </label>
-            <label>
-              Where
-              <div className="location-search">
-                <Icon name="search" size={17} />
-                <input
-                  value={locationSearch}
-                  onChange={(event) => {
-                    setLocationSearch(event.target.value)
-                    if (event.target.value) setHomeArea("Search")
-                  }}
-                  placeholder="Search city, area or venue"
-                />
-                {locationSearch && (
-                  <button
-                    onClick={() => {
-                      setLocationSearch("")
-                      setHomeArea("Near me")
-                    }}
-                    aria-label="Clear location"
-                  >
-                    <Icon name="close" size={15} />
-                  </button>
-                )}
-              </div>
-              <div className="sheet-options">
-                {["Near me", "Old Town", "Riverside"].map((option) => (
-                  <button
-                    key={option}
-                    className={homeArea === option ? "active" : ""}
-                    onClick={() => setHomeArea(option)}
-                  >
-                    {option}
-                  </button>
-                ))}
-              </div>
-              {homeArea === "Near me" && (
-                <div className="range-control">
-                  <div>
-                    <span>Search radius</span>
-                    <strong>{radius} km</strong>
-                  </div>
-                  <input
-                    type="range"
-                    min="1"
-                    max="50"
-                    value={radius}
-                    onChange={(event) => setRadius(Number(event.target.value))}
-                    aria-label="Search radius in kilometers"
-                  />
-                  <div className="range-ends">
-                    <span>1 km</span>
-                    <span>50 km</span>
-                  </div>
-                </div>
-              )}
-            </label>
-            <label>
-              Budget
-              <div className="budget-summary">
-                <span>Your range</span>
-                <strong>
-                  €{budgetMin} — {budgetMax === 100 ? "€100+" : `€${budgetMax}`}
-                </strong>
-              </div>
-              <div className="budget-ranges">
-                <div className="range-control">
-                  <div>
-                    <span>Minimum</span>
-                    <strong>€{budgetMin}</strong>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    step="5"
-                    value={budgetMin}
-                    onChange={(event) =>
-                      setBudgetMin(
-                        Math.min(Number(event.target.value), budgetMax),
-                      )
-                    }
-                    aria-label="Minimum event budget"
-                  />
-                </div>
-                <div className="range-control">
-                  <div>
-                    <span>Maximum</span>
-                    <strong>
-                      {budgetMax === 100 ? "€100+" : `€${budgetMax}`}
-                    </strong>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    step="5"
-                    value={budgetMax}
-                    onChange={(event) =>
-                      setBudgetMax(
-                        Math.max(Number(event.target.value), budgetMin),
-                      )
-                    }
-                    aria-label="Maximum event budget"
-                  />
-                </div>
-              </div>
-            </label>
-            <Button
-              onClick={() => {
-                setFilterOpen(false)
-                revealAll()
-              }}
-            >
-              Show events <Icon name="chevron" />
-            </Button>
-          </section>
-        </div>
-      )}
-      <BottomNav
-        active={resultsOnly ? "explore" : "home"}
-        navigate={navigate}
-        unread={unread}
-      />
-    </div>
-  )
-}
+type FeedMode = "recommended" | "all"
 
 function Explore({
+  feedMode,
+  setFeedMode,
+  eventMatchMap,
   saved,
-  going,
   toggleSaved,
   openEvent,
   eventsList,
@@ -4947,7 +3274,8 @@ function Explore({
   profile,
 }: {
   saved: string[]
-  going: string[]
+  feedMode: FeedMode
+  setFeedMode: (mode: FeedMode) => void
   toggleSaved: (id: string) => void
   openEvent: (event: EventItem) => void
   eventsList: EventItem[]
@@ -4955,6 +3283,7 @@ function Explore({
   unread: boolean
   share: (event: EventItem) => void
   profile: UserProfile
+  eventMatchMap: Matches
 }) {
   const [query, setQuery] = useState("")
   const [category, setCategory] = useState("All")
@@ -4968,15 +3297,15 @@ function Explore({
   const [locationFocused, setLocationFocused] = useState(false)
   const [minPrice, setMinPrice] = useState("")
   const [maxPrice, setMaxPrice] = useState("")
-  const [feedMode, setFeedMode] = useState<"recommended" | "all">("recommended")
+  const recommended = feedMode === "recommended"
   const todayIso = useLocalTodayIso()
   const todayStart = useMemo(() => parseIsoLocalDate(todayIso), [todayIso])
   const availableEvents = useMemo(
     () =>
       eventsList.filter(
-        (event) => !going.includes(event.id) && !isEventPast(event, todayStart),
+        (event) => !isEventPast(event, todayStart),
       ),
-    [eventsList, going, todayStart],
+    [eventsList, todayStart, eventMatchMap],
   )
   const categories = [
     "All",
@@ -5042,13 +3371,6 @@ function Explore({
     }
     return locationSuggestions[0]
   }, [locationOptions, locationSuggestions, selectedLocation])
-  const pickedDateLabel = useMemo(() => {
-    if (!pickedDate) return ""
-    return new Intl.DateTimeFormat("en-GB", {
-      day: "numeric",
-      month: "short",
-    }).format(new Date(`${pickedDate}T12:00:00`))
-  }, [pickedDate])
   const activeFilterCount =
     Number(Boolean(dateQuery || pickedDate)) +
     Number(Boolean(locationQuery)) +
@@ -5057,10 +3379,6 @@ function Explore({
     activeFilterCount > 0
   const hasActiveDiscoveryInputs =
     Boolean(query.trim()) || category !== "All" || hasAdvancedFilters
-  const eventMatchMap = useMemo(
-    () => buildEventMatchMap(availableEvents, profile),
-    [availableEvents, profile],
-  )
   const clearFilters = () => {
     setDateQuery("")
     setPickedDate("")
@@ -5071,12 +3389,7 @@ function Explore({
     setMaxPrice("")
     setQuery("")
     setCategory("All")
-    setFeedMode("recommended")
   }
-
-  useEffect(() => {
-    setFeedMode(hasActiveDiscoveryInputs ? "all" : "recommended")
-  }, [hasActiveDiscoveryInputs])
 
   useEffect(() => {
     if (!filtersOpen) return
@@ -5094,40 +3407,15 @@ function Explore({
     return () => document.removeEventListener("pointerdown", closeOnOutsidePress)
   }, [filtersOpen])
 
-  const rankedAvailableEvents = useMemo(
-    () =>
-      [...availableEvents].sort((left, right) => {
-        const leftMatch = eventMatchMap.get(left.id)
-        const rightMatch = eventMatchMap.get(right.id)
-        return (
-          (rightMatch?.percent ?? 0) - (leftMatch?.percent ?? 0) ||
-          (rightMatch?.score ?? 0) - (leftMatch?.score ?? 0) ||
-          right.buddyCount - left.buddyCount
-        )
-      }),
-    [availableEvents, eventMatchMap],
-  )
-
-  const featuredEvent = useMemo(
-    () =>
-      rankedAvailableEvents.find(
-        (event) => eventMatchMap.get(event.id)?.isRecommended,
-      ) || rankedAvailableEvents[0],
-    [rankedAvailableEvents, eventMatchMap],
-  )
-  const featuredMatch = featuredEvent
-    ? eventMatchMap.get(featuredEvent.id)
-    : undefined
-
   const filtered = useMemo(() => {
-    const baseList =
-      feedMode === "recommended" && !hasActiveDiscoveryInputs
-        ? rankedAvailableEvents
-        : availableEvents
+    const baseList = recommended
+      ? rankedPicks(availableEvents, eventMatchMap, Boolean(locationQuery.trim() || query.trim()))
+      : availableEvents
+    const searchTerm = normalizeLookup(query)
     const matching = baseList.filter((event) => {
-      const matchesSearch = `${event.title} ${event.venue} ${event.category} ${event.location} ${event.date} ${event.tag}`
-        .toLowerCase()
-        .includes(query.toLowerCase())
+      const matchesSearch = !searchTerm || normalizeLookup(
+        `${event.title} ${event.venue} ${event.category} ${event.location} ${event.date} ${event.tag}`,
+      ).includes(searchTerm)
       const matchesCategory =
         category === "All" || event.category === category
       const minimum = minPrice === "" ? 0 : Number(minPrice)
@@ -5140,13 +3428,12 @@ function Explore({
         `${event.date} ${event.dateValue || ""}`,
       )
       const dateQueryTokens = dateFilterTokens(dateQuery, true)
-      const pickedDateTokens = dateFilterTokens(pickedDateLabel)
-      const matchesDate =
-        (!dateQueryTokens.length && !pickedDateTokens.length) ||
-        (dateQueryTokens.length > 0 &&
-          dateQueryTokens.every((token) => eventDateTokens.includes(token))) ||
-        (pickedDateTokens.length > 0 &&
-          pickedDateTokens.every((token) => eventDateTokens.includes(token)))
+      const iso = resolveEventIsoDate(event, todayStart)
+      const matchesDate = pickedDate
+        ? iso === pickedDate
+        : dateQuery === "Tonight" || dateQuery === "This weekend"
+          ? matchesQuickDate(dateQuery, iso, event.time, todayStart)
+          : dateQueryTokens.every(token => eventDateTokens.includes(token))
       return (
         matchesSearch &&
         matchesCategory &&
@@ -5155,13 +3442,7 @@ function Explore({
         matchesDate
       )
     })
-    return hasActiveDiscoveryInputs
-      ? [...matching].sort(
-          (left, right) =>
-            (eventMatchMap.get(right.id)?.percent ?? 0) -
-            (eventMatchMap.get(left.id)?.percent ?? 0),
-        )
-      : matching
+    return matching
   }, [
     query,
     category,
@@ -5170,13 +3451,17 @@ function Explore({
     locationQuery,
     selectedLocationOption,
     dateQuery,
-    pickedDateLabel,
+    pickedDate,
+    todayStart,
     availableEvents,
-    rankedAvailableEvents,
-    feedMode,
-    hasActiveDiscoveryInputs,
     eventMatchMap,
+    recommended,
   ])
+  const featuredEvent = recommended && !hasActiveDiscoveryInputs ? filtered[0] : undefined
+  const featuredMatch = featuredEvent && eventMatchMap.get(featuredEvent.id)
+  const results = featuredEvent ? filtered.slice(1) : filtered
+  const cutoff = MORE_PICKS_MIN_SCORE * 100
+
   return (
     <div className="screen explore">
       <TopHeader
@@ -5253,6 +3538,18 @@ function Explore({
           </div>
           <div className="filter-field date-filter">
             <span className="filter-label">Date</span>
+            <div className="sheet-options">
+              {["Tonight", "This weekend"].map(option => (
+                <button key={option} aria-pressed={dateQuery === option}
+                  className={dateQuery === option ? "active" : ""}
+                  onClick={() => {
+                    setPickedDate("")
+                    setDateQuery(dateQuery === option ? "" : option)
+                  }}>
+                  {option}
+                </button>
+              ))}
+            </div>
             <div className="filter-input-row">
               <input
                 value={dateQuery}
@@ -5277,6 +3574,7 @@ function Explore({
             </div>
             <input
               className="date-picker"
+              min={todayIso}
               type="date"
               value={pickedDate}
               onChange={(event) => {
@@ -5389,32 +3687,20 @@ function Explore({
           </div>
         </div>
       )}
+      {recommended && !hasActiveDiscoveryInputs && (
+        <p className="plan-hint">Your top pick near {profile.location}, plus matches of {cutoff}% or higher.</p>
+      )}
       <div className="explore-view-toggle">
         <button
-          className={feedMode === "recommended" ? "active" : ""}
+          className={recommended ? "active" : ""}
           onClick={() => setFeedMode("recommended")}
-          aria-pressed={feedMode === "recommended"}
-          disabled={hasActiveDiscoveryInputs}
-          title={
-            hasActiveDiscoveryInputs
-              ? "Clear search and filters to return to Recommended"
-              : undefined
-          }
+          aria-pressed={recommended}
         >
           <span className="feed-toggle-icon"><Icon name="spark" size={17} /></span>
           <span>
             <strong>Recommended</strong>
             <small>Picked for you</small>
           </span>
-          <i
-            style={{
-              color: "#24142d",
-              background: "#efdff9",
-              border: "1px solid #b195c0",
-            }}
-          >
-            For you
-          </i>
         </button>
         <button
           className={feedMode === "all" ? "active" : ""}
@@ -5439,88 +3725,75 @@ function Explore({
           </button>
         ))}
       </div>
-      {!query &&
-        category === "All" &&
-        !hasAdvancedFilters &&
-        feedMode === "recommended" &&
-        featuredEvent && (
+      {featuredEvent && featuredMatch && (
         <section className="recommendation">
           <div className="recommended-feature-strip">
             <span><Icon name="spark" size={17} /></span>
             <div>
-              <small>Your top match</small>
-              <strong>Recommended for you</strong>
+              <small>Simulated match</small>
+              <strong>Top pick for you</strong>
               <p>
-                {featuredMatch?.matchedSignals.length
+                {featuredMatch.matchedSignals.length
                   ? `Matched on ${featuredMatch.matchedSignals.slice(0, 3).join(", ")}.`
                   : "Based on your interests, categories, and location."}
               </p>
             </div>
-            <b>{featuredMatch?.percent ?? 88}% match</b>
+            <b>{featuredMatch.percent}% match</b>
           </div>
           <EventCard
             featured
             event={featuredEvent}
+            matchPercent={featuredMatch.percent}
             saved={saved.includes(featuredEvent.id)}
             onSave={() => toggleSaved(featuredEvent.id)}
             onOpen={() => openEvent(featuredEvent)}
             onShare={() => share(featuredEvent)}
-            matchPercent={featuredMatch?.percent}
           />
         </section>
       )}
       <section className="event-list">
-        <div className="section-heading">
-          <div>
-            <h2>
-              {query
-                ? `Results for “${query}”`
-                : hasActiveDiscoveryInputs
-                  ? "Filtered events"
-                : feedMode === "recommended"
-                  ? "More picks for you"
-                  : "All events"}
-            </h2>
-            <p>{filtered.length} events found</p>
+        {results.length > 0 && (
+          <div className="section-heading">
+            <div>
+              <h2>
+                {query.trim()
+                  ? `Results for “${query.trim()}”`
+                  : hasActiveDiscoveryInputs
+                    ? "Filtered events"
+                    : recommended ? "More picks for you" : "All events"}
+              </h2>
+              <p>{results.length} {results.length === 1 ? "event" : "events"} found</p>
+            </div>
           </div>
-        </div>
-        {filtered
-          .filter(
-            (event) =>
-              !featuredEvent ||
-              event.id !== featuredEvent.id ||
-              query ||
-              category !== "All" ||
-              hasAdvancedFilters ||
-              feedMode === "all",
-          )
-          .map((event) => {
-            const match = eventMatchMap.get(event.id)
-            const showRecommendationBadge =
-              Boolean(match?.isRecommended) &&
-              (hasActiveDiscoveryInputs || feedMode === "recommended")
-            return (
-              <EventCard
-                key={event.id}
-                event={event}
-                saved={saved.includes(event.id)}
-                onSave={() => toggleSaved(event.id)}
-                onOpen={() => openEvent(event)}
-                onShare={() => share(event)}
-                recommendationBadge={showRecommendationBadge}
-                matchPercent={match?.isRecommended ? match.percent : undefined}
-              />
-            )
-          })}
-        {!filtered.length && (
+        )}
+        {results.map(event => (
+          <EventCard
+            key={event.id}
+            event={event}
+            saved={saved.includes(event.id)}
+            onSave={() => toggleSaved(event.id)}
+            onOpen={() => openEvent(event)}
+            onShare={() => share(event)}
+            matchPercent={recommended ? eventMatchMap.get(event.id)?.percent : undefined}
+          />
+        ))}
+        {!results.length && (
           <EmptyState
             icon="search"
-            title={
-              locationQuery && !locationSuggestions.length
-                ? "No events in that location"
-                : "No matching events"
-            }
-            text="Try another place, date, or widen your price range."
+            title={featuredEvent ? "That’s your only pick for now" : "No matching events"}
+            text={featuredEvent
+              ? `No other local events reached a ${cutoff}% match. Browse all events to see more.`
+              : recommended
+                ? "Try All events to include lower matches and dismissed events."
+                : "Try another place, date, or price range."}
+            action={recommended && (
+              <Button variant="secondary" onClick={() => {
+                setFeedMode("all")
+                window.scrollTo({ top: 0, behavior: "instant" })
+              }}>
+                Browse all events
+              </Button>
+            )}
           />
         )}
       </section>
@@ -5530,6 +3803,8 @@ function Explore({
 }
 
 type EventDraft = {
+  booking: string
+  bookingUrl: string
   title: string
   category: string
   date: string
@@ -5559,8 +3834,10 @@ function CreateEvent({
   const [step, setStep] = useState(1)
   const [attemptedStep, setAttemptedStep] = useState<number | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [buddyDiscovery, setBuddyDiscovery] = useState(true)
+  const [buddyDiscovery, setBuddyDiscovery] = useState(initialEvent?.buddyDiscovery ?? true)
   const [draft, setDraft] = useState<EventDraft>({
+    booking: initialEvent?.booking || "",
+    bookingUrl: initialEvent?.bookingUrl || "",
     title: initialEvent?.title || "",
     category: initialEvent?.category || "Music",
     date: initialEvent?.dateValue || "",
@@ -5587,11 +3864,14 @@ function CreateEvent({
       imageInput.current.click()
     })
   }
+  const today = useLocalTodayIso()
+  const validDate = draft.date >= today && (!draft.startTime || interval({dateValue:draft.date,time:draft.startTime+(draft.endTime?"–"+draft.endTime:"")})[1]>Date.now())
+  const validLink = !draft.bookingUrl.trim() || Boolean(externalLink(draft.bookingUrl.trim()))
   const basicsReady =
-    draft.title.trim() && draft.category && draft.date && draft.startTime
+    draft.title.trim() && draft.category && validDate && draft.startTime
   const priceValid = draft.price !== "" && Number(draft.price) >= 0
   const detailsReady =
-    draft.venue.trim() && draft.location.trim() && priceValid
+    draft.venue.trim() && draft.location.trim() && priceValid && validLink
   const formattedDate = useMemo(() => {
     if (!draft.date) return "Choose a date"
     const value = new Date(`${draft.date}T12:00:00`)
@@ -5601,9 +3881,9 @@ function CreateEvent({
       month: "short",
     }).format(value)
   }, [draft.date])
-  const publish = () => {
+  const makeListing = ():EventItem => {
     const eventDate = new Date(`${draft.date}T12:00:00`)
-    submit({
+    return {
       id: initialEvent?.id || `created-${Date.now()}`,
       title: draft.title.trim(),
       category: draft.category,
@@ -5621,8 +3901,11 @@ function CreateEvent({
       buddyCount: 1,
       tag: "Just added",
       owner: true,
+      booking:draft.booking.trim(),
+      bookingUrl:externalLink(draft.bookingUrl.trim()),
+      buddyDiscovery,
       dateValue: draft.date,
-    })
+    }
   }
   return (
     <div className="screen create-event-screen">
@@ -5668,7 +3951,7 @@ function CreateEvent({
 
         {step === 1 && (
           <section className="create-form">
-            <p className="required-note"><b>*</b> Required fields</p>
+            <p className="required-note">Local demo · Use fictional details and a test password. <b>*</b> Required fields</p>
             <div className="event-upload-field">
               <span className="field-label">Event cover <small>(optional)</small></span>
               <input
@@ -5729,13 +4012,14 @@ function CreateEvent({
             <label>
               <span className="field-label">Date <b>*</b></span>
               <input
-                className={attemptedStep === 1 && !draft.date ? "field-error" : ""}
+                className={attemptedStep === 1 && !validDate ? "field-error" : ""}
                 type="date"
+                min={today}
                 value={draft.date}
                 onChange={(event) => update("date", event.target.value)}
               />
-              {attemptedStep === 1 && !draft.date && (
-                <small className="field-error-message">Please choose an event date.</small>
+              {attemptedStep === 1 && !validDate && (
+                <small className="field-error-message">Choose today or a future date.</small>
               )}
             </label>
             <div className="create-form-row">
@@ -5765,7 +4049,7 @@ function CreateEvent({
 
         {step === 2 && (
           <section className="create-form">
-            <p className="required-note"><b>*</b> Required fields</p>
+            <p className="required-note">Local demo · Use fictional details and a test password. <b>*</b> Required fields</p>
             <label>
               <span className="field-label">Venue <b>*</b></span>
               <span className={`input-with-icon ${attemptedStep === 2 && !draft.venue.trim() ? "field-error" : ""}`}>
@@ -5807,6 +4091,16 @@ function CreateEvent({
               {attemptedStep === 2 && !priceValid && (
                 <small className="field-error-message">Please enter a valid price or 0 for a free event.</small>
               )}
+            </label>
+            <label>
+              <span className="field-label">How to attend (optional)</span>
+              <textarea rows={2} maxLength={300} value={draft.booking} placeholder="Walk in or contact the organizer" onChange={e=>update("booking",e.target.value)}/>
+            </label>
+            <label>
+              <span className="field-label">Organizer link (optional)</span>
+              <input type="url" placeholder="https://…" value={draft.bookingUrl} onChange={e=>update("bookingUrl",e.target.value)}/>
+              <span className="field-hint">The organizer handles bookings outside PLUG.</span>
+              {!validLink && <small className="field-error-message">Enter a valid HTTPS link.</small>}
             </label>
             <label>
               <span className="field-label">About the event <small>(optional)</small></span>
@@ -5862,6 +4156,7 @@ function CreateEvent({
               </div>
             </div>
             <div className="review-details">
+              {(draft.booking||draft.bookingUrl) && <div><Icon name="info"/><span><small>How to attend</small><strong>{draft.booking} {draft.bookingUrl}</strong></span></div>}
               <div>
                 <Icon name="calendar" />
                 <span><small>When</small><strong>{formattedDate}, {draft.startTime}{draft.endTime ? `–${draft.endTime}` : ""}</strong></span>
@@ -5875,10 +4170,15 @@ function CreateEvent({
                 <span><small>About</small><strong>{draft.description || "No additional details provided."}</strong></span>
               </div>
             </div>
-            <div className="publish-note">
+            {initialEvent && <section className="plan-panel">
+              <h2>Review changes</h2>
+              {changes(details(initialEvent),details(makeListing())).map(line=><p key={line}>{line}</p>)}
+              <small>Changes to the title, schedule, location, price or entry details appear in Notifications for local profiles that saved, joined or shared this event.</small>
+            </section>}
+            {!initialEvent && <div className="publish-note">
               <Icon name="spark" />
-              <p><strong>You’re about to host something great.</strong>Your event will be visible in Explore as soon as you publish.</p>
-            </div>
+              <p><strong>You’re about to host something great.</strong>Your event will appear on your calendar and in Explore for other profiles in this browser.</p>
+            </div>}
           </section>
         )}
         {initialEvent && step === 1 && (
@@ -5908,7 +4208,7 @@ function CreateEvent({
             }
             setAttemptedStep(null)
             if (step < 3) setStep(step + 1)
-            else publish()
+            else submit(makeListing())
           }}
         >
           {step === 3
@@ -5944,6 +4244,7 @@ function CreateEvent({
 }
 
 function EventDetail({
+  opinion,changeOpinion,conflicts,invited,
   event,
   saved,
   going,
@@ -5953,8 +4254,7 @@ function EventDetail({
   findBuddy,
   editEvent,
   share,
-  profile,
-  eventsList,
+  match,
 }: {
   event: EventItem
   saved: boolean
@@ -5962,11 +4262,14 @@ function EventDetail({
   toggleSaved: () => void
   toggleGoing: () => void
   back: () => void
-  findBuddy: () => void
+  findBuddy?: () => void
   editEvent?: () => void
+  opinion: Opinions[string]
+  changeOpinion:(value:Opinions[string])=>void
+  conflicts:EventItem[]
+  invited:string[]
   share: () => void
-  profile: UserProfile
-  eventsList: EventItem[]
+  match?: ReturnType<Matches["get"]>
 }) {
   const [descriptionExpanded, setDescriptionExpanded] = useState(false)
   const todayIso = useLocalTodayIso()
@@ -5974,11 +4277,7 @@ function EventDetail({
   const pastEvent = isEventPast(event, todayStart)
   const isAttendedEvent =
     pastEvent && (going || pastEvents.some((item) => item.id === event.id))
-  const match = useMemo(
-    () => buildEventMatchMap(eventsList, profile).get(event.id),
-    [eventsList, profile, event.id],
-  )
-
+  const link=externalLink(event.bookingUrl)
   useEffect(() => {
     setDescriptionExpanded(false)
   }, [event.id])
@@ -5987,17 +4286,19 @@ function EventDetail({
     <div className="screen detail-screen">
       <div className="detail-image">
         <img
+          loading="lazy"
           src={event.image}
           alt={event.title}
           onError={handleEventImageError}
         />
         <div className="image-shade" />
-        <button className="floating-back" onClick={back}>
+        <button className="floating-back" aria-label="Go back" onClick={back}>
           <Icon name="arrow" />
         </button>
         <button
           className={`floating-save ${saved ? "saved" : ""}`}
           onClick={toggleSaved}
+          aria-label={saved ? "Remove from saved" : "Save event"}
         >
           <Icon name="heart" />
         </button>
@@ -6025,6 +4326,11 @@ function EventDetail({
           )}
         </div>
         <h1>{event.title}</h1>
+        {match && (
+          <p>{match.matchedSignals.length ? "Matches " + match.matchedSignals.slice(0, 3).join(", ") + ". " : ""}
+            Estimated interest from a model trained on simulated activity.
+          </p>
+        )}
         {event.owner && editEvent && (
           <button className="owner-event-control" onClick={editEvent}>
             <span><Icon name="spark" size={17} /></span>
@@ -6069,6 +4375,30 @@ function EventDetail({
             </p>
           </div>
         </div>
+        {!pastEvent && <section className="plan-panel">
+          <h2>How to attend</h2>
+          <p>{event.booking || "Check entry details directly with the organizer."}</p>
+          {link && <a href={link} target="_blank" rel="noopener noreferrer">Visit {new URL(link).hostname} ↗</a>}
+          <small>Going adds this plan to your calendar. PLUG never reserves a place.</small>
+          {conflicts.map(c=><strong key={c.id}>Overlaps with {c.title} · {c.time}</strong>)}
+          {!!invited.length && <p>Group plan · Invited {invited.join(", ")}</p>}
+          <div className="plan-tools">
+            <button onClick={share}>Invite friends</button>
+            {!event.owner && !going && <button onClick={()=>changeOpinion({hidden:!opinion.hidden})}>
+              {opinion.hidden?"Restore recommendations":"Not interested"}
+            </button>}
+          </div>
+          {opinion.hidden && <small>Hidden from recommendations. You can restore it here or find it in All events.</small>}
+        </section>}
+        {isAttendedEvent && !event.owner && <section className="plan-panel">
+          <h2>How was it?</h2>
+          <p>Private rating · Helps personalize similar events.</p>
+          <div className="plan-tools">
+            {[1,2,3,4,5].map(n=><button key={n} aria-label={n+" stars"} aria-pressed={opinion.stars===n} onClick={()=>changeOpinion({...opinion,stars:n})}>{n} ★</button>)}
+          </div>
+          <textarea aria-label="Private review" rows={2} maxLength={300} placeholder="Add a private review" value={opinion.note??""} onChange={e=>changeOpinion({...opinion,note:e.target.value})}/>
+          {!!(opinion.stars||opinion.note) && <button onClick={()=>changeOpinion({})}>Clear review</button>}
+        </section>}
         {going && !pastEvent && (
           <a
             className="detail-gcal-button"
@@ -6096,15 +4426,15 @@ function EventDetail({
             <Icon name="chevron" size={15} />
           </button>
         </section>
-        {going ? (
+        {pastEvent || !findBuddy || event.buddyDiscovery === false ? null : going ? (
           <section className="buddy-callout">
             <div className="buddy-avatars">
-              {people.slice(0, 3).map((person) => (
+              {people.slice(0, Math.min(3, event.buddyCount)).map((person) => (
                 <span key={person.id} aria-hidden="true">
                   <Icon name="user" size={14} />
                 </span>
               ))}
-              <span>+{event.buddyCount - 3}</span>
+              {event.buddyCount > 3 && <span>+{event.buddyCount - 3}</span>}
             </div>
             <div>
               <strong>{event.buddyCount} people want company</strong>
@@ -6126,13 +4456,13 @@ function EventDetail({
           <Icon name="heart" />
           {saved ? "Saved" : "Save"}
         </Button>
-        {going ? (
+        {pastEvent ? <strong>Event ended</strong> : event.owner ? <Button onClick={editEvent}>Manage event</Button> : going ? (
           <>
             <Button variant="soft" onClick={toggleGoing}>
               <Icon name="check" />
               Going
             </Button>
-            <Button onClick={findBuddy}>
+            {findBuddy && event.buddyDiscovery !== false && <Button onClick={findBuddy}>
               <span className="plug-me-in-icon">
                 <i />
                 <i />
@@ -6146,7 +4476,7 @@ function EventDetail({
                 <Icon name="chevron" size={13} />
                 <Icon name="chevron" size={13} />
               </span>
-            </Button>
+            </Button>}
           </>
         ) : (
           <Button onClick={toggleGoing}>
@@ -6199,11 +4529,10 @@ function BuddyIntro({
           <em>wants to be there too.</em>
         </h1>
         <p className="intro-copy">
-          Every profile you’ll see is from someone looking for company at this
-          specific event—not random friendships or dating.
+          These demo profiles are ranked by shared interests, city, preferred time and group size. The fit estimate is trained on simulated introductions.
         </p>
         <div className="mini-event">
-          <img src={event.image} alt="" />
+          <img loading="lazy" src={event.image} alt="" onError={handleEventImageError} />
           <div>
             <small>You both want to attend</small>
             <strong>{event.title}</strong>
@@ -6289,7 +4618,13 @@ function SwipeScreen({
     filters.minAge !== 18 ||
     filters.maxAge !== 30 ||
     filters.interests.length > 0
-  const person = people.find(
+  const rankedBuddies=useMemo(()=>people.map((candidate,i)=>{
+    const socialStyle=styles[i%styles.length]
+    const preferredTime=times[Math.floor(i/3)%times.length]
+    const x=pair(profile,{...candidate,socialStyle,preferredTime},Number(event.time.slice(0,2)))
+    return {...candidate,socialStyle,preferredTime,fit:probability(x,buddyWeights)}
+  }).sort((a,b)=>b.fit-a.fit),[event,profile])
+  const person = rankedBuddies.find(
     (candidate) =>
       !processed.includes(candidate.id) &&
       !blocked.includes(candidate.id) &&
@@ -6352,7 +4687,7 @@ function SwipeScreen({
         }
       />
       <div className="swipe-event">
-        <img src={event.image} alt="" />
+        <img src={event.image} alt="" onError={handleEventImageError} />
         <p>
           <small>You are choosing a companion for</small>
           <strong>{event.title}</strong>
@@ -6481,8 +4816,9 @@ function SwipeScreen({
                     </h1>
                     <small className="person-username">@{person.username}</small>
                   </div>
-                  <span>{person.location} · 1.8 km away</span>
+                  <span>{person.location}</span>
                 </div>
+                <p>{Math.round(person.fit*100)}% estimated fit · {person.socialStyle} · {person.preferredTime}</p>
                 <p>{person.bio}</p>
                 <div className="interest-row">
                   {personInterests(person).map((interest) => (
@@ -6687,11 +5023,13 @@ function SwipeScreen({
 }
 
 function MatchScreen({
+  profile,
   event,
   person,
   chat,
   continueSwiping,
 }: {
+  profile: UserProfile
   event: EventItem
   person: Person
   chat: () => void
@@ -6716,10 +5054,10 @@ function MatchScreen({
         <div className="matched-faces">
           <div>
             <img
-              src="https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=500&q=85"
-              alt="Alex"
+              src={profile.primaryPhoto || avatarFallback}
+              alt={profile.name}
             />
-            <span>Alex</span>
+            <span>{profile.name.split(" ")[0]}</span>
           </div>
           <span className="match-heart">
             <Icon name="heart" size={27} />
@@ -6730,7 +5068,7 @@ function MatchScreen({
           </div>
         </div>
         <div className="match-event">
-          <img src={event.image} alt="" />
+          <img loading="lazy" src={event.image} alt="" onError={handleEventImageError} />
           <div>
             <small>Your shared plan</small>
             <strong>{event.title}</strong>
@@ -6757,49 +5095,34 @@ function MatchScreen({
 }
 
 function MessagesScreen({
-  matched,
-  matchUnread,
-  event,
-  person,
-  openChat,
-  contacts,
-  openFriendChat,
-  navigate,
-  sharedEvents,
-  sharedUnread,
-  matchedFirst,
+  contacts, openChat, navigate, sharedEvents, unread, messages, matchEvents,
 }: {
-  matched: boolean
-  matchUnread: boolean
-  event: EventItem
-  person: Person
-  openChat: () => void
   contacts: Person[]
-  openFriendChat: (person: Person) => void
+  openChat: (person: Person) => void
   navigate: (screen: Screen) => void
   sharedEvents: Record<string, SharedEventMessage[]>
-  sharedUnread: string[]
-  matchedFirst: boolean
+  unread: string[]
+  messages: Record<string,Message[]>
+  matchEvents: Map<string,EventItem|undefined>
 }) {
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState("")
   const normalizedQuery = query.trim().toLowerCase().replace(/^@/, "")
-  const matchedVisible =
-    matched &&
-    (!normalizedQuery ||
-      `${person.name} ${person.username}`.toLowerCase().includes(normalizedQuery))
-  const filteredContacts = contacts
-    .filter((contact) => !matched || contact.id !== person.id)
-    .filter(
+  const filteredContacts = contacts.filter(
       (contact) =>
         !normalizedQuery ||
         `${contact.name} ${contact.username}`
           .toLowerCase()
           .includes(normalizedQuery),
     )
-  const hasConversations = matched || contacts.length > 0
-  const hasResults = matchedVisible || filteredContacts.length > 0
-  const latestShared = (id: string) => sharedEvents[id]?.at(-1)
+  const hasConversations = contacts.length > 0
+  const hasResults = filteredContacts.length > 0
+  const preview=(id:string)=>{
+    const message=messages[id]?.at(-1)
+    const share=sharedEvents[id]?.at(-1)
+    if(share && (!message || share.id>message.id))return {text:"Shared "+share.event.title,time:share.time}
+    return message??{text:matchEvents.has(id)?"New buddy match":"Start a conversation",time:""}
+  }
   return (
     <div className="screen messages-screen">
       <TopHeader
@@ -6856,43 +5179,13 @@ function MessagesScreen({
         )}
         {hasResults ? (
           <div className="conversation-list">
-            {matchedVisible && (
-              <button
-                className={`conversation-row ${matchedFirst ? "" : "matched-lower"}`}
-                onClick={openChat}
-              >
-                <div className="conversation-avatar">
-                  <img src={person.image} alt={person.name} />
-                  <span />
-                </div>
-                <div className="conversation-copy">
-                  <div>
-                    <strong>{person.name}</strong>
-                    <small>{latestShared(person.id)?.time || "Now"}</small>
-                  </div>
-                  <span className="conversation-event">
-                    {latestShared(person.id)?.event.title || event.title}
-                  </span>
-                  <p>
-                    {latestShared(person.id)
-                      ? "Shared an event"
-                      : "Want to meet outside The Loft around 7:40?"}
-                  </p>
-                </div>
-                {(matchUnread || sharedUnread.includes(person.id)) && <i>1</i>}
-              </button>
-            )}
             {filteredContacts.map((contact) => {
-                const latest = latestShared(contact.id)
-                const sharedEvent =
-                  events.find((item) =>
-                    personEventMap[contact.id]?.includes(item.id),
-                  ) || events[0]
+                const latest=preview(contact.id)
                 return (
                   <button
                     className="conversation-row"
                     key={contact.id}
-                    onClick={() => openFriendChat(contact)}
+                    onClick={() => openChat(contact)}
                   >
                     <div className="conversation-avatar">
                       <img src={contact.image} alt={contact.name} />
@@ -6901,18 +5194,16 @@ function MessagesScreen({
                     <div className="conversation-copy">
                       <div>
                         <strong>{contact.name}</strong>
-                        <small>{latest?.time || "New"}</small>
+                        <small>{latest.time}</small>
                       </div>
                       <span className="conversation-event">
-                        {latest?.event.title || sharedEvent.title}
+                        {matchEvents.get(contact.id)?.title || sharedEvents[contact.id]?.at(-1)?.event.title || "Friend"}
                       </span>
                       <p>
-                        {latest
-                          ? "Shared an event"
-                          : "Started a conversation from their PLUG profile."}
+                        {latest.text}
                       </p>
                     </div>
-                    {sharedUnread.includes(contact.id) && <i>1</i>}
+                    {unread.includes(contact.id) && <i>1</i>}
                   </button>
                 )
               })}
@@ -6954,6 +5245,10 @@ function MessagesScreen({
   )
 }
 
+function chatTime(){
+  return new Date().toLocaleString("en-GB",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})
+}
+
 function ChatScreen({
   person,
   event,
@@ -6980,18 +5275,22 @@ function ChatScreen({
   isMatch: boolean
 }) {
   const [text, setText] = useState("")
+  const thread=useRef<HTMLElement>(null)
+  useEffect(()=>{
+    if(thread.current)thread.current.scrollTop=thread.current.scrollHeight
+  },[messages.length,sharedEvents.length])
   const send = () => {
     if (!text.trim()) return
     setMessages([
       ...messages,
-      { id: Date.now(), text: text.trim(), mine: true, time: "Now" },
+      { id: Date.now(), text: text.trim(), mine: true, time: chatTime() },
     ])
     setText("")
   }
   return (
     <div className="screen chat-screen">
       <header className="chat-header">
-        <button className="round-button" onClick={back}>
+        <button className="round-button" onClick={back} aria-label="Go back">
           <Icon name="arrow" />
         </button>
         <button
@@ -7031,7 +5330,7 @@ function ChatScreen({
           onClick={() => openEvent(event)}
           aria-label={`Open details for ${event.title}`}
         >
-          <img src={event.image} alt="" />
+          <img loading="lazy" src={event.image} alt="" onError={handleEventImageError} />
           <div>
             <small>Your matched event</small>
             <strong>{event.title}</strong>
@@ -7040,8 +5339,7 @@ function ChatScreen({
           <Icon name="chevron" />
         </button>
       )}
-      <main className="chat-messages">
-        <span className="day-label">Today</span>
+      <main ref={thread} className="chat-messages">
         {isMatch ? (
           <div className="match-notice">
             <Icon name="heart" />
@@ -7053,7 +5351,7 @@ function ChatScreen({
             Friend conversation
           </div>
         )}
-        {messages.map((message) => (
+        {[...messages,...sharedEvents].sort((a,b)=>a.id-b.id).map(message=>"text" in message ? (
           <div
             key={message.id}
             className={`message ${message.mine ? "mine" : ""}`}
@@ -7061,20 +5359,19 @@ function ChatScreen({
             <p>{message.text}</p>
             <span>{message.time}</span>
           </div>
-        ))}
-        {sharedEvents.map((sharedMessage) => (
+        ) : (
           <button
             className="shared-event-message"
-            key={sharedMessage.id}
-            onClick={() => openEvent(sharedMessage.event)}
+            key={"share"+message.id}
+            onClick={() => openEvent(message.event)}
           >
-            <img src={sharedMessage.event.image} alt="" />
+            <img src={message.event.image} alt="" />
             <span>
               <small>Event shared in chat</small>
-              <strong>{sharedMessage.event.title}</strong>
-              <p>{sharedMessage.event.date} · {sharedMessage.event.venue}</p>
+              <strong>{message.event.title}</strong>
+              <p>{message.event.date} · {message.event.venue}</p>
             </span>
-            <time>{sharedMessage.time}</time>
+            <time>{message.time}</time>
             <Icon name="chevron" />
           </button>
         ))}
@@ -7089,6 +5386,7 @@ function ChatScreen({
           placeholder={`Message ${person.name}...`}
         />
         <button
+          aria-label="Send message"
           onClick={send}
           disabled={!text.trim()}
           style={{ backgroundColor: "var(--palette-4)" }}
@@ -7124,7 +5422,7 @@ function PublicProfile({
   const [menuOpen, setMenuOpen] = useState(false)
   const [confirmBlock, setConfirmBlock] = useState(false)
   const personEvents = events.filter((event) =>
-    personEventMap[person.id]?.includes(event.id),
+    personEventMap[person.id]?.includes(event.id.split("~")[0]),
   )
   return (
     <div className="screen public-profile-screen">
@@ -7161,7 +5459,7 @@ function PublicProfile({
           </div>
           <h1>{person.name}, {person.age}</h1>
           <strong className="public-profile-username">@{person.username}</strong>
-          <p><Icon name="pin" size={14} /> {person.location} · 1.8 km away</p>
+          <p><Icon name="pin" size={14} /> {person.location}</p>
           <div className="public-profile-actions">
             <Button
               variant={friendship === "none" ? "secondary" : "soft"}
@@ -7251,7 +5549,7 @@ function PublicProfile({
           <div className="public-event-list">
             {personEvents.map((event) => (
               <button key={event.id} onClick={() => openEvent(event)}>
-                <img src={event.image} alt="" />
+                <img loading="lazy" src={event.image} alt="" onError={handleEventImageError} />
                 <span>
                   <small>{event.date}</small>
                   <strong>{event.title}</strong>
@@ -7342,7 +5640,7 @@ function ProfileScreen({
   const [editing, setEditing] = useState(false)
   const [profileSubmitted, setProfileSubmitted] = useState(false)
   const [notifications, setNotifications] = useState(false)
-  const [discoverable, setDiscoverable] = useState(true)
+  const discoverable = profile.discoverable !== false
   const [eventTab, setEventTab] = useState<"upcoming" | "saved" | "history">(
     "upcoming",
   )
@@ -7364,7 +5662,7 @@ function ProfileScreen({
     )
   const unifiedAttendedEvents = useMemo(
     () =>
-      mergeAttendedEventHistory(attendedProfileEvents, pastEvents, todayStart),
+      mergeAttendedEventHistory(attendedProfileEvents, namespace ? [] : pastEvents, todayStart),
     [attendedProfileEvents, todayStart],
   )
   const normalizedUsername = profile.username.trim().replace(/^@/, "")
@@ -7404,6 +5702,7 @@ function ProfileScreen({
     updateProfile({ photos })
   }
   const finishEditing = () => {
+    window.scrollTo({ top: 0, behavior: "instant" })
     if (!editing) {
       setProfileSubmitted(false)
       setEditing(true)
@@ -7429,9 +5728,9 @@ function ProfileScreen({
     setEditing(false)
   }
   return (
-    <div className="screen profile-screen">
+    <div className={editing ? "screen profile-screen editing" : "screen profile-screen"}>
       <TopHeader
-        title="Profile"
+        title={editing ? "Edit profile" : "Profile"}
         action={
           <button className="text-button" onClick={finishEditing}>
             {editing ? "Done" : "Edit"}
@@ -7444,6 +5743,7 @@ function ProfileScreen({
             <b>*</b> Required fields
           </p>
         )}
+        {profileSubmitted && editing && <p role="alert" className="plan-hint">Complete the required fields, including your bio, event style, interests and favorite categories.</p>}
         <div className="profile-hero">
           <div className="profile-picture">
             {profile.primaryPhoto ? (
@@ -7516,7 +5816,7 @@ function ProfileScreen({
                   className={profileSubmitted && !profile.email.trim() ? "field-error" : ""}
                   type="email"
                   value={profile.email}
-                  onChange={(e) => updateProfile({ email: e.target.value })}
+                  readOnly title="Email identifies this local profile"
                 />
               </label>
             </div>
@@ -7548,7 +5848,7 @@ function ProfileScreen({
               {profile.location} · Joined this spring
             </p>
           )}
-          <div className="profile-social-stats">
+          {!editing && <div className="profile-social-stats">
             <button onClick={() => setSocialTab("friends")}>
               <strong>{visibleFriends.length}</strong>
               <span>Friends</span>
@@ -7557,7 +5857,7 @@ function ProfileScreen({
               <strong>{visibleRequests.length}</strong>
               <span>Requests</span>
             </button>
-          </div>
+          </div>}
         </div>
         <section className="profile-section profile-photo-section">
           <div className="section-heading">
@@ -7626,6 +5926,7 @@ function ProfileScreen({
             )}
           </div>
         </section>
+        {!editing && <>
         <section className="profile-section social-list-section">
           <button
             className="find-friends-entry"
@@ -7736,7 +6037,7 @@ function ProfileScreen({
               <div className="profile-event-list">
                 {upcomingProfileEvents.map((event) => (
                   <button key={event.id} onClick={() => openEvent(event)}>
-                    <img src={event.image} alt="" />
+                    <img loading="lazy" src={event.image} alt="" onError={handleEventImageError} />
                     <span>
                       <small>{event.date}</small>
                       <strong>{event.title}</strong>
@@ -7761,7 +6062,7 @@ function ProfileScreen({
                   .filter((event) => saved.includes(event.id))
                   .map((event) => (
                     <button key={event.id} onClick={() => openEvent(event)}>
-                      <img src={event.image} alt="" />
+                      <img loading="lazy" src={event.image} alt="" onError={handleEventImageError} />
                       <span>
                         <small>{event.category} · Saved for later</small>
                         <strong>{event.title}</strong>
@@ -7787,7 +6088,7 @@ function ProfileScreen({
                   className="past-event is-attended"
                   onClick={() => openEvent(event)}
                 >
-                  <img src={event.image} alt="" />
+                  <img loading="lazy" src={event.image} alt="" onError={handleEventImageError} />
                   <span>
                     <small>{event.date}</small>
                     <strong>{event.title}</strong>
@@ -7800,21 +6101,25 @@ function ProfileScreen({
             </div>
           )}
         </section>
+        </>}
         <section className="profile-section">
           <div className="section-heading">
             <h2>About me</h2>
-            {editing && <span className="editing-label">Optional</span>}
+            {editing && <span className="editing-label">Required</span>}
           </div>
           {editing ? (
+            <label className="bio-field">Short bio
             <textarea
               value={profile.bio}
               onChange={(e) => updateProfile({ bio: e.target.value })}
               rows={4}
             />
+            </label>
           ) : (
             <p>{profile.bio}</p>
           )}
           {editing ? (
+            <label className="bio-field">My event-going style
             <textarea
               className="profile-detail-editor"
               value={profile.detail}
@@ -7822,6 +6127,7 @@ function ProfileScreen({
               rows={4}
               placeholder="Tell people what going to an event with you is like"
             />
+            </label>
           ) : (
             <p className="own-profile-detail">{profile.detail}</p>
           )}
@@ -7829,7 +6135,7 @@ function ProfileScreen({
         <section className="profile-section">
           <div className="section-heading">
             <h2>My interests</h2>
-            {editing && <span className="editing-label">Optional · Tap to edit</span>}
+            {editing && <span className="editing-label">Choose at least one</span>}
           </div>
           <div className="profile-interests">
             {(editing ? interestOptions : profile.interests).map(
@@ -7889,10 +6195,37 @@ function ProfileScreen({
               </small>
             )}
         </section>
+        <section className="profile-section">
+          <h2>Recommendation preferences</h2>
+          <p>These preferences affect ranking. Use Explore filters for strict limits.</p>
+          <div className="ranking-preferences">
+            <label>Buddy plans
+              <select disabled={!editing} value={profile.socialStyle??""} onChange={e=>updateProfile({socialStyle:e.target.value})}>
+                <option value="">Any group</option>
+                {styles.map(style=><option key={style}>{style}</option>)}
+              </select>
+            </label>
+            <label>Event budget
+              <select disabled={!editing} value={profile.budget ?? ""}
+                onChange={e => updateProfile({budget: e.target.value === "" ? undefined : Number(e.target.value)})}>
+                <option value="">Any price</option>
+                {[0, 10, 15, 25, 40, 60].map(price =>
+                  <option value={price} key={price}>{price ? "Up to €" + price : "Free"}</option>)}
+              </select>
+            </label>
+            <label>Start time
+              <select disabled={!editing} value={profile.preferredTime ?? ""}
+                onChange={e => updateProfile({preferredTime: e.target.value})}>
+                <option value="">Any time</option>
+                {["Morning", "Afternoon", "Evening"].map(slot => <option key={slot}>{slot}</option>)}
+              </select>
+            </label>
+          </div>
+        </section>
         <section className="profile-section favorite-section">
           <div className="section-heading">
             <h2>Favorite event categories</h2>
-            {editing && <span className="editing-label">Optional · Choose favorites</span>}
+            {editing && <span className="editing-label">Choose at least one</span>}
           </div>
           <div className="favorite-grid">
             {categoryOptions
@@ -7937,6 +6270,7 @@ function ProfileScreen({
               )}
           </div>
         </section>
+        {!editing && <>
         <section className="profile-section theme-section">
           <div className="section-heading">
             <div>
@@ -8038,11 +6372,12 @@ function ProfileScreen({
           <div className="preference-row">
             <div>
               <strong>Buddy discovery</strong>
-              <p>Show my profile for events I join</p>
+              <p>Enable buddy matching for events I join</p>
             </div>
             <button
               className={`switch ${discoverable ? "active" : ""}`}
-              onClick={() => setDiscoverable(!discoverable)}
+              aria-pressed={discoverable}
+              onClick={() => updateProfile({ discoverable: !discoverable })}
               aria-label="Toggle buddy discovery"
             >
               <span />
@@ -8055,7 +6390,7 @@ function ProfileScreen({
             <span><Icon name="lock" size={17} /></span>
             <div>
               <strong>Change password</strong>
-              <p>Update your account password</p>
+              <p>Practice form · Passwords are never stored</p>
             </div>
             <Icon name="chevron" size={17} />
           </button>
@@ -8095,6 +6430,7 @@ function ProfileScreen({
         <button className="logout-button" onClick={logout}>
           Log out
         </button>
+        </>}
       </main>
       <BottomNav active="profile" navigate={navigate} unread={unread} />
     </div>
@@ -8124,42 +6460,152 @@ function EmptyState({
   )
 }
 
+function readHosted(): EventItem[] {
+  const local:EventItem[]=[]
+  try {
+    for(const key of Object.keys(localStorage)) {
+      if(key!=="plug-hosted" && !(key.startsWith("plug:")&&key.endsWith(":plug-hosted")))continue
+      const listings=JSON.parse(localStorage.getItem(key) || "[]") as EventItem[]
+      for(const event of listings){
+        if(event?.owner && event.id.startsWith("created-") && event.dateValue)
+          local.push({...event,owner:key===namespace+"plug-hosted"})
+      }
+    }
+  } catch { /* Local storage may be disabled. */ }
+  return local
+}
+
+function readActivity(key: string, fallback: string[]): string[] {
+  try {
+    const ids = JSON.parse(safeGetLocalStorage(key) ?? "null")
+    return Array.isArray(ids) ? ids.filter(id => typeof id==="string").map(restoreEventId) : fallback
+  } catch {
+    return fallback
+  }
+}
+
+function readRecord<T>(key:string):Record<string,T> {
+  try {
+    const data=JSON.parse(safeGetLocalStorage(key) || "{}")
+    return data && typeof data==="object" && !Array.isArray(data) ? data : {}
+  } catch {return {}}
+}
+
+function restoreEventKeys<T>(data: Record<string, T>) {
+  return Object.fromEntries(Object.entries(data).map(([id, value]) => [restoreEventId(id), value]))
+}
+
+type MatchRef = {personId:string;eventId:string;unread:boolean}
+type ShareRef = {id:number;eventId:string;time:string}
+type Conversations = {
+  messages:Record<string,Message[]>
+  shares:Record<string,ShareRef[]>
+  matches:MatchRef[]
+  order:string[]
+  processed:Record<string,string[]>
+}
+
 export default function App() {
-  const [screen, setScreen] = useState<Screen>("welcome")
-  const [eventItems, setEventItems] = useState<EventItem[]>(events)
+  const [session,setSession]=useState(0)
+  useLayoutEffect(() => {
+    if (session) window.scrollTo({ top: 0, behavior: "instant" })
+  }, [session])
+  return <Session key={session} resume={session>0} switchTo={(email)=>{
+    namespace=email===defaultUserProfile.email?"":"plug:"+email+":"
+    setSession(n=>n+1)
+  }}/>
+}
+
+function Session({resume,switchTo}:{resume:boolean;switchTo:(email:string)=>void}) {
+  const [screen, setScreen] = useState<Screen>(resume?"home":"welcome")
+  const [opinions,setOpinions]=useState<Opinions>(()=>restoreEventKeys(readRecord("opinions")))
+  const [groups,setGroups]=useState<Record<string,string[]>>(()=>restoreEventKeys(readRecord("groups")))
+  useEffect(()=>{if(resume)safeSetLocalStorage("opinions",JSON.stringify(opinions))},[opinions,resume])
+  useEffect(()=>{if(resume)safeSetLocalStorage("groups",JSON.stringify(groups))},[groups,resume])
+  const [now,setNow]=useState(Date.now)
+  useEffect(()=>{
+    const tick=()=>setNow(Date.now())
+    const timer=setInterval(tick,30000)
+    window.addEventListener("focus",tick)
+    return ()=>{clearInterval(timer);window.removeEventListener("focus",tick)}
+  },[])
+  const [hosted,setHosted]=useState(readHosted)
+  const [stored]=useState(() => {
+    const data = readRecord<unknown>("conversations") as Partial<Conversations>
+    for (const match of data.matches ?? []) match.eventId = restoreEventId(match.eventId)
+    for (const refs of Object.values(data.shares ?? {})) {
+      for (const ref of refs) ref.eventId = restoreEventId(ref.eventId)
+    }
+    if (data.processed) data.processed = restoreEventKeys(data.processed)
+    return data
+  })
+  const [matches,setMatches]=useState<MatchRef[]>(stored.matches??[])
+  const [shares,setShares]=useState<Record<string,ShareRef[]>>(()=>{
+    if(stored.shares)return stored.shares
+    const chats:Record<string,ShareRef[]>={}
+    Object.entries(groups).forEach(([eventId,ids],index)=>{
+      for(const id of ids)(chats[id]??=[]).push({eventId,id:index,time:"Group plan"})
+    })
+    return chats
+  })
+  const [selection, setSelectedEvent] = useState(events[0])
+  const today=formatLocalIsoDate(new Date(now))
+  useEffect(()=>{
+    function refresh(e:StorageEvent){
+      if(e.key?.endsWith("plug-hosted")){
+        const listings=readHosted()
+        setHosted(listings)
+        if(selection.id.startsWith("created-") && !listings.some(item=>item.id===selection.id)){
+          setScreen(current=>current==="detail"?"home":current)
+        }
+      }
+    }
+    window.addEventListener("storage",refresh)
+    return ()=>window.removeEventListener("storage",refresh)
+  },[selection.id])
   const [theme, setThemeState] = useState<Theme>("dark")
   const [userProfile, setUserProfile] =
     useState<UserProfile>(defaultUserProfile)
   const [blocked, setBlocked] = useState<string[]>([])
-  const [selectedEvent, setSelectedEvent] = useState(events[0])
+  const [feedMode, setFeedMode] = useState<FeedMode>("recommended")
   const [eventOrigin, setEventOrigin] = useState<Screen>("explore")
-  const [saved, setSaved] = useState<string[]>([])
-  const [going, setGoing] = useState<string[]>([
+  const [saved, setSaved] = useState(() => readActivity("plug-saved", []))
+  const [going, setGoing] = useState(() => readActivity("plug-going", namespace ? [] : [
     "maple",
     "study-cafe",
     "market",
     "film",
-  ])
+  ]))
+  useEffect(() => {
+    if(!resume)return
+    safeSetLocalStorage("plug-saved", JSON.stringify(saved))
+    safeSetLocalStorage("plug-going", JSON.stringify(going))
+  }, [saved, going, resume])
   const [friends, setFriends] = useState<string[]>(["maya", "sam"])
   const [friendRequests, setFriendRequests] = useState<string[]>(["nora"])
   const [sentRequests, setSentRequests] = useState<string[]>([])
-  const [matchedPerson, setMatchedPerson] = useState<Person>(people[1])
-  const [matchedEvent, setMatchedEvent] = useState<EventItem>(events[0])
+  const [processedProfiles,setProcessedProfiles]=useState<Record<string,string[]>>(stored.processed??{})
+  const eventItems=useMemo(()=>{
+    const keep=new Set([...saved,...going,...Object.keys(groups),...Object.keys(opinions),
+      ...Object.keys(processedProfiles),...matches.map(m=>m.eventId),selection.id])
+    return [...hosted,...catalogFor(anchor,today,keep)]
+  },[hosted,today,saved,going,groups,opinions,processedProfiles,matches,selection.id])
+  const byId=useMemo(()=>new Map(eventItems.map(e=>[e.id,e])),[eventItems])
+  const selectedEvent=byId.get(selection.id)??selection
+  const latestMatch=matches.find(m=>!blocked.includes(m.personId) && byId.has(m.eventId))
+  const matchedPerson=people.find(p=>p.id===latestMatch?.personId)??people[1]
+  const matchedEvent=latestMatch?byId.get(latestMatch.eventId)!:events[0]
+  const matched=Boolean(latestMatch)
+  const sharedUnread=matches.filter(m=>m.unread && !blocked.includes(m.personId) && byId.has(m.eventId)).map(m=>m.personId)
+  const matchUnread=sharedUnread.length>0
   const [selectedPerson, setSelectedPerson] = useState<Person>(people[0])
   const [chatPerson, setChatPerson] = useState<Person>(people[1])
   const [chatIsMatch, setChatIsMatch] = useState(false)
   const [personOrigin, setPersonOrigin] = useState<Screen>("home")
-  const [matched, setMatched] = useState(false)
-  const [matchUnread, setMatchUnread] = useState(false)
-  const [messagesByPerson, setMessagesByPerson] = useState<
-    Record<string, Message[]>
-  >({ leo: initialMessages })
-  const [chatContacts, setChatContacts] = useState<string[]>([])
-  const [conversationOrder, setConversationOrder] = useState<string[]>([])
-  const [sharedUnread, setSharedUnread] = useState<string[]>([])
-  const [processedProfiles, setProcessedProfiles] = useState<
-    Record<string, string[]>
-  >({})
+  const [messagesByPerson,setMessagesByPerson]=useState<Record<string,Message[]>>(
+    stored.messages??(namespace?{}:{leo:initialMessages}),
+  )
+  const [conversationOrder,setConversationOrder]=useState<string[]>(stored.order??Object.keys(shares))
   const [discoveryFilters, setDiscoveryFilters] = useState<DiscoveryFilters>({
     minAge: 18,
     maxAge: 30,
@@ -8176,10 +6622,51 @@ export default function App() {
     useState<PermissionName | null>(null)
   const pendingPermissionAction = useRef<(() => void) | null>(null)
   const [shareEvent, setShareEvent] = useState<EventItem | null>(null)
-  const [sharedEvents, setSharedEvents] = useState<
-    Record<string, SharedEventMessage[]>
-  >({})
+  const sharedEvents=useMemo(()=>{
+    const chats:Record<string,SharedEventMessage[]>={}
+    for(const [id,items] of Object.entries(shares)){
+      chats[id]=items.flatMap(({eventId,...ref})=>{
+        const event=byId.get(eventId)
+        return event?[{...ref,event}]:[]
+      })
+    }
+    return chats
+  },[shares,byId])
   const [toast, setToast] = useState("")
+  useEffect(()=>{
+    if(!resume)return
+    const data:Conversations={messages:messagesByPerson,shares,matches,order:conversationOrder,processed:processedProfiles}
+    if(!safeSetLocalStorage("conversations",JSON.stringify(data)))setToast("Browser storage unavailable. Chats may be lost on reload.")
+  },[resume,messagesByPerson,shares,matches,conversationOrder,processedProfiles])
+  const [watch,setWatch]=useState<WatchState>(()=>{
+    const data=readRecord<unknown>("event-updates")
+    return {following:(data.following as WatchState["following"])??{},notices:Array.isArray(data.notices)?data.notices:[]}
+  })
+  useEffect(()=>{
+    if(!resume)return
+    const ids=new Set([...saved,...going,...Object.keys(groups)])
+    setWatch(prev=>syncUpdates(prev,hosted,ids))
+    const exists=(id:string)=>!id.startsWith("created-")||hosted.some(e=>e.id===id)
+    if(saved.some(id=>!exists(id)))setSaved(saved.filter(exists))
+    if(going.some(id=>!exists(id)))setGoing(going.filter(exists))
+  },[hosted,saved,going,groups,resume])
+  useEffect(()=>{
+    if(!resume)return
+    if(screen==="notifications" && watch.notices.some(n=>!n.read)){
+      setWatch({...watch,notices:watch.notices.map(n=>({...n,read:true}))})
+      return
+    }
+    if(!safeSetLocalStorage("event-updates",JSON.stringify(watch)))setToast("Browser storage unavailable. Event updates may be lost.")
+  },[watch,screen,resume])
+  function saveHosted(next:EventItem[]){
+    if(!safeSetLocalStorage("plug-hosted",JSON.stringify(next.filter(e=>e.owner)))){
+      setToast("Unable to save. Check browser storage or try a smaller photo.")
+      window.setTimeout(()=>setToast(""),4000)
+      return false
+    }
+    setHosted(next)
+    return true
+  }
   const hasUserProfileUpdateRef = useRef(false)
   useEffect(() => {
     const savedTheme = safeGetLocalStorage("plug-theme")
@@ -8198,8 +6685,21 @@ export default function App() {
         safeGetLocalStorage("plug-user-profile") || "null",
       ) as (Partial<UserProfile> & { customCategory?: string }) | null
       if (stored) {
+        // Update only the original demo defaults, preserving edits and other accounts.
+        if (!namespace) {
+          if (stored.name === "Alex Morgan" || stored.name === "Alexandra Morgan")
+            stored.name = defaultUserProfile.name
+          if (stored.username === "alexmorgan") stored.username = defaultUserProfile.username
+          if (stored.location === "Riverton") stored.location = defaultUserProfile.location
+        }
+        // Older demo profiles saved the bundled portrait as an inline WebP.
+        const restorePhoto = (photo: string) => {
+          if (namespace) return photo
+          const oldPortrait = photo.startsWith("data:image/webp;base64,UklGRi6NAABXRUJQVlA4ICKNAADQGAKdASoAAgACPjEYikOi")
+          return oldPortrait || photo === legacyProfilePhoto ? defaultProfilePhoto : photo
+        }
         const photos = Array.isArray(stored.photos)
-          ? stored.photos.filter((photo): photo is string => typeof photo === "string")
+          ? stored.photos.filter((photo): photo is string => typeof photo === "string").map(restorePhoto)
           : defaultUserProfile.photos
         const storedInterests = Array.isArray(stored.interests)
           ? stored.interests
@@ -8212,6 +6712,10 @@ export default function App() {
           (storedCategories.includes("Other") ? stored.customCategory : "") ||
           ""
         setUserProfile({
+          socialStyle: stored.socialStyle,
+          discoverable: stored.discoverable,
+          budget: stored.budget,
+          preferredTime: stored.preferredTime,
           name: stored.name || defaultUserProfile.name,
           username: stored.username || defaultUserProfile.username,
           email: stored.email || defaultUserProfile.email,
@@ -8234,8 +6738,8 @@ export default function App() {
           customInterest,
           photos,
           primaryPhoto:
-            stored.primaryPhoto && photos.includes(stored.primaryPhoto)
-              ? stored.primaryPhoto
+            stored.primaryPhoto && photos.includes(restorePhoto(stored.primaryPhoto))
+              ? restorePhoto(stored.primaryPhoto)
               : photos[0] || "",
         })
       }
@@ -8252,31 +6756,25 @@ export default function App() {
     setUserProfile((current) => ({ ...current, ...changes }))
   }
   const completeAuth = (details: AuthDetails) => {
-    const photo = details.profilePhoto
-    const photos = photo
-      ? [photo, ...userProfile.photos.filter((item) => item !== photo)].slice(0, 6)
-      : userProfile.photos
-    updateUserProfile({
-      ...(details.name ? { name: details.name } : {}),
-      ...(details.username
-        ? { username: details.username.replace(/^@/, "") }
-        : {}),
-      email: details.email,
-      ...(details.age ? { age: details.age } : {}),
-      ...(details.location ? { location: details.location } : {}),
-      ...(details.bio ? { bio: details.bio } : {}),
-      ...(details.detail !== undefined ? { detail: details.detail } : {}),
-      ...(details.interests ? { interests: details.interests } : {}),
-      ...(details.favoriteCategories
-        ? { favoriteCategories: details.favoriteCategories }
-        : {}),
-      ...(details.customInterest !== undefined
-        ? { customInterest: details.customInterest }
-        : {}),
-      photos,
-      primaryPhoto: photo || userProfile.primaryPhoto,
-    })
-    navigate("home")
+    const email=details.email.trim().toLowerCase()
+    const previous=namespace
+    namespace=email===defaultUserProfile.email?"":"plug:"+email+":"
+    const exists=!namespace || Boolean(safeGetLocalStorage("plug-user-profile"))
+    let error=""
+    if(screen==="signup" && !details.demo) {
+      if(exists) error="This profile exists. Use Log in."
+      else {
+        const photo=details.profilePhoto
+        const profile:UserProfile={
+          ...defaultUserProfile,...details,email,
+          primaryPhoto:photo||"", photos:photo?[photo]:[],
+        }
+        if(!persistUserProfile(profile))error="Unable to store this profile. Check browser storage."
+      }
+    } else if(!exists) error="Profile not found on this device. Create a profile first."
+    namespace=previous
+    if(error){setToast(error);window.setTimeout(()=>setToast(""),3500);return}
+    switchTo(email)
   }
   const navigate = (next: Screen) => {
     setScreen(next)
@@ -8299,27 +6797,17 @@ export default function App() {
     kind?: "match" | "friend",
   ) => {
     if (blocked.includes(person.id)) return
-    const associatedEvent =
-      chatEvent ||
-      eventItems.find((item) =>
-        personEventMap[person.id]?.includes(item.id),
-      ) ||
-      eventItems[0]
+    const previous=matches.find(m=>m.personId===person.id && byId.has(m.eventId))
+    const associatedEvent=chatEvent || (previous && byId.get(previous.eventId)) ||
+      sharedEvents[person.id]?.at(-1)?.event || events[0]
     setChatPerson(person)
-    setChatIsMatch(
-      kind === "match" ||
-        (kind === undefined && matched && person.id === matchedPerson.id),
-    )
+    setChatIsMatch(kind==="match" || Boolean(previous))
     setSelectedEvent(associatedEvent)
-    setChatContacts((current) =>
-      current.includes(person.id) ? current : [...current, person.id],
-    )
+    setMatches(current=>current.map(m=>m.personId===person.id?{...m,unread:false}:m))
     setConversationOrder((current) => [
       person.id,
       ...current.filter((id) => id !== person.id),
     ])
-    setSharedUnread((current) => current.filter((id) => id !== person.id))
-    if (person.id === matchedPerson.id) setMatchUnread(false)
     navigate("chat")
   }
   const blockUser = (id: string) => {
@@ -8333,11 +6821,8 @@ export default function App() {
     setSentRequests((current) =>
       current.filter((personId) => personId !== id),
     )
-    setChatContacts((current) => current.filter((personId) => personId !== id))
-    if (matchedPerson.id === id) {
-      setMatched(false)
-      setMatchUnread(false)
-    }
+    setMatches(current=>current.filter(m=>m.personId!==id))
+    setConversationOrder(current=>current.filter(personId=>personId!==id))
     navigate(personOrigin === "chat" ? "messages" : personOrigin)
   }
   const unblockUser = (id: string) => {
@@ -8355,12 +6840,16 @@ export default function App() {
     setToast(saving ? "Saved to Profile" : "Removed from Saved Events")
     window.setTimeout(() => setToast(""), 1800)
   }
-  const toggleGoing = (id: string) =>
+  const toggleGoing = (id: string) => {
+    const event=eventItems.find(item=>item.id===id)
+    if (!event || isEventPast(event))return
+    if(!going.includes(id))setOpinions(prev=>({...prev,[id]:{}}))
     setGoing((current) =>
       current.includes(id)
         ? current.filter((eventId) => eventId !== id)
         : [...current, id],
     )
+  }
   const friendshipStatus = (id: string): FriendshipStatus =>
     friends.includes(id)
       ? "friends"
@@ -8421,7 +6910,8 @@ export default function App() {
   }
   const sendSharedEvent = (ids: string[]) => {
     if (!shareEvent) return
-    setSharedEvents((current) => {
+    setGroups(prev=>({...prev,[shareEvent.id]:Array.from(new Set([...(prev[shareEvent.id]||[]),...ids]))}))
+    setShares((current) => {
       const next = { ...current }
       ids.forEach((id) => {
         const existing = next[id] || []
@@ -8429,14 +6919,13 @@ export default function App() {
           ...existing,
           {
             id: Date.now() + ids.indexOf(id),
-            event: shareEvent,
-            time: "Now",
+            eventId: shareEvent.id,
+            time: chatTime(),
           },
         ]
       })
       return next
     })
-    setChatContacts((current) => Array.from(new Set([...current, ...ids])))
     setConversationOrder((current) => [
       ...ids,
       ...current.filter((id) => !ids.includes(id)),
@@ -8452,17 +6941,25 @@ export default function App() {
   const friendPeople = people.filter(
     (person) => friends.includes(person.id) && !blocked.includes(person.id),
   )
-  const orderedChatContacts = [
-    ...conversationOrder,
-    ...chatContacts.filter((id) => !conversationOrder.includes(id)),
-  ]
+  const orderedChatContacts = conversationOrder
     .map((id) => people.find((person) => person.id === id))
     .filter(
       (person): person is Person =>
         person !== undefined && !blocked.includes(person.id),
     )
+  const plans = eventItems.filter(e=>going.includes(e.id))
+  const upcoming = plans.filter(e=>interval(e)[1]>now).sort((a,b)=>interval(a)[0]-interval(b)[0])
+  const eventMatchMap = useMemo(
+    () => buildEventMatchMap(namespace ? eventItems : [...eventItems,...pastEvents], userProfile, saved, going, today, opinions, now),
+    [eventItems, userProfile, saved, going, today, opinions, now],
+  )
   const themed = (content: React.ReactNode) => (
-    <div className={`theme-shell theme-${theme}`}>
+    <div className={`theme-shell theme-${theme}`} onErrorCapture={e=>{
+      const img=e.target
+      if(img instanceof HTMLImageElement && !img.src.startsWith("data:image/svg+xml")){
+        img.src=img.closest(".welcome-photo,.event-image,.detail-image,.dashboard-popular-grid,.share-event-preview")?eventPlaceholder:avatarFallback
+      }
+    }}>
       {content}
       {pendingPermission && (
         <PermissionDialog
@@ -8525,6 +7022,10 @@ export default function App() {
   if (screen === "notifications")
     return themed(
       <NotificationsScreen
+        notices={watch.notices}
+        reminders={upcoming}
+        listings={eventItems}
+        groups={groups}
         back={() => navigate("home")}
         requests={people.filter((person) =>
           friendRequests.includes(person.id),
@@ -8568,13 +7069,14 @@ export default function App() {
   if (screen === "home")
     return themed(
       <HomeDashboard
+        eventMatchMap={eventMatchMap}
         eventsList={eventItems}
         going={going}
         friends={friendPeople}
         openEvent={openEvent}
         navigate={navigate}
         share={setShareEvent}
-        hasNotifications={friendRequests.length > 0 || matchUnread}
+        hasNotifications={watch.notices.some(n=>!n.read) || friendRequests.length > 0 || matchUnread || upcoming.some(e=>interval(e)[0]-now<86400000)}
         unread={matchUnread}
         profile={userProfile}
       />,
@@ -8582,16 +7084,19 @@ export default function App() {
   if (screen === "detail")
     return themed(
       <EventDetail
+        opinion={opinions[selectedEvent.id]??{}}
+        changeOpinion={value=>setOpinions(prev=>({...prev,[selectedEvent.id]:value}))}
+        conflicts={upcoming.filter(e=>overlaps(e,selectedEvent))}
+        invited={friendPeople.filter(p=>groups[selectedEvent.id]?.includes(p.id)).map(p=>p.name)}
         event={selectedEvent}
         saved={saved.includes(selectedEvent.id)}
         going={going.includes(selectedEvent.id)}
         toggleSaved={() => toggleSaved(selectedEvent.id)}
         toggleGoing={() => toggleGoing(selectedEvent.id)}
         back={() => navigate(eventOrigin)}
-        findBuddy={() => navigate("buddy-intro")}
+        findBuddy={userProfile.discoverable === false ? undefined : () => navigate("buddy-intro")}
         share={() => setShareEvent(selectedEvent)}
-        profile={userProfile}
-        eventsList={eventItems}
+        match={eventOrigin === "explore" && feedMode === "all" ? undefined : eventMatchMap.get(selectedEvent.id)}
         editEvent={
           selectedEvent.owner ? () => navigate("edit-event") : undefined
         }
@@ -8602,7 +7107,7 @@ export default function App() {
       <CreateEvent
         back={() => navigate("home")}
         submit={(event) => {
-          setEventItems((current) => [event, ...current])
+          if(!saveHosted([event,...hosted]))return
           setGoing((current) => [...current, event.id])
           setSelectedEvent(event)
           setEventOrigin("home")
@@ -8619,16 +7124,12 @@ export default function App() {
         initialEvent={selectedEvent}
         back={() => navigate("detail")}
         submit={(event) => {
-          setEventItems((current) =>
-            current.map((item) => (item.id === event.id ? event : item)),
-          )
+          if(!saveHosted(hosted.map(item=>item.id===event.id?event:item)))return
           setSelectedEvent(event)
           navigate("detail")
         }}
         onDelete={() => {
-          setEventItems((current) =>
-            current.filter((item) => item.id !== selectedEvent.id),
-          )
+          if(!saveHosted(hosted.filter(item=>item.id!==selectedEvent.id)))return
           setGoing((current) =>
             current.filter((id) => id !== selectedEvent.id),
           )
@@ -8671,11 +7172,10 @@ export default function App() {
           }))
         }
         onMatch={(person) => {
-          setMatchedPerson(person)
-          setMatchedEvent(selectedEvent)
+          setMatches(prev=>[{personId:person.id,eventId:selectedEvent.id,unread:true},
+            ...prev.filter(m=>m.personId!==person.id||m.eventId!==selectedEvent.id)])
+          setConversationOrder(prev=>[person.id,...prev.filter(id=>id!==person.id)])
           setChatPerson(person)
-          setMatched(true)
-          setMatchUnread(true)
           navigate("match")
         }}
       />,
@@ -8683,6 +7183,7 @@ export default function App() {
   if (screen === "match")
     return themed(
       <MatchScreen
+        profile={userProfile}
         event={matchedEvent}
         person={matchedPerson}
         chat={() => startChat(matchedPerson, matchedEvent, "match")}
@@ -8713,20 +7214,13 @@ export default function App() {
   if (screen === "messages")
     return themed(
       <MessagesScreen
-        matched={matched && !blocked.includes(matchedPerson.id)}
-        matchUnread={matchUnread}
-        event={matchedEvent}
-        person={matchedPerson}
-        openChat={() => startChat(matchedPerson, matchedEvent, "match")}
+        messages={messagesByPerson}
+        matchEvents={new Map(matches.slice().reverse().map(m=>[m.personId,byId.get(m.eventId)]))}
         contacts={orderedChatContacts}
-        openFriendChat={(person) => startChat(person, undefined, "friend")}
+        openChat={person=>startChat(person)}
         navigate={navigate}
         sharedEvents={sharedEvents}
-        sharedUnread={sharedUnread}
-        matchedFirst={
-          conversationOrder.length === 0 ||
-          conversationOrder[0] === matchedPerson.id
-        }
+        unread={sharedUnread}
       />,
     )
   if (screen === "public-profile")
@@ -8739,13 +7233,13 @@ export default function App() {
         declineRequest={() => declineFriendRequest(selectedPerson.id)}
         canMessage={
           friendshipStatus(selectedPerson.id) === "friends" ||
-          (matched && selectedPerson.id === matchedPerson.id)
+          (matches.some(m=>m.personId===selectedPerson.id))
         }
         message={() =>
           startChat(
             selectedPerson,
             undefined,
-            matched && selectedPerson.id === matchedPerson.id
+            matches.some(m=>m.personId===selectedPerson.id)
               ? "match"
               : "friend",
           )
@@ -8782,11 +7276,12 @@ export default function App() {
         updateProfile={updateUserProfile}
       />,
     )
-  if (screen === "explore")
-    return themed(
+  return themed(
       <Explore
+        eventMatchMap={eventMatchMap}
         saved={saved}
-        going={going}
+        feedMode={feedMode}
+        setFeedMode={setFeedMode}
         toggleSaved={toggleSaved}
         openEvent={openEvent}
         eventsList={eventItems}
@@ -8796,22 +7291,4 @@ export default function App() {
         profile={userProfile}
       />,
     )
-  return themed(
-    <Home
-      saved={saved}
-      going={going}
-      eventsList={eventItems}
-      blocked={blocked}
-      friends={friends}
-      toggleSaved={toggleSaved}
-      friendStatus={friendshipStatus}
-      friendAction={friendshipAction}
-      openPerson={openPerson}
-      openEvent={openEvent}
-      navigate={navigate}
-      unread={matchUnread}
-      profile={userProfile}
-      resultsOnly
-    />,
-  )
 }

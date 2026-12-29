@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="620" viewBox="0 0 1080 620" role="img" aria-labelledby="title description">
+  <title id="title">PLUG recommendation architecture</title>
+  <desc id="description">Offline training produces two weight files bundled into index.html. In the browser, profile, event and activity features feed the event and buddy models. User feedback changes subsequent rankings.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#75418d"/></marker>
+  </defs>
+  <rect width="1080" height="620" rx="24" fill="#f8f3fc"/>
+  <g font-family="DejaVu Sans, sans-serif" fill="#311942">
+    <text x="36" y="52" font-size="32" font-weight="bold">PLUG · Recommendation architecture</text>
+    <g font-size="17" font-weight="bold" letter-spacing="2" fill="#75418d">
+      <text x="36" y="104">01   OFFLINE TRAINING</text>
+      <text x="36" y="336">02   IN THE BROWSER</text>
+    </g>
+    <g text-anchor="middle">
+      <g transform="translate(184 126)" fill="#311942">
+        <rect x="-148" width="296" height="136" rx="16" stroke="#d4bedf" fill="white"/>
+        <text y="40" font-size="21" font-weight="bold">Synthetic examples</text>
+        <text y="78" font-size="18">48,000 event exposures</text>
+        <text y="106" font-size="18">18,000 buddy pairs</text>
+      </g>
+      <g transform="translate(540 126)" fill="#311942">
+        <rect x="-148" width="296" height="136" rx="16" stroke="#d4bedf" fill="white"/>
+        <text y="40" font-size="21" font-weight="bold">Fit and evaluate</text>
+        <text y="78" font-size="18">Two logistic regressions</text>
+        <text y="106" font-size="18">Forest for comparison</text>
+      </g>
+      <g transform="translate(896 126)" fill="#311942">
+        <rect x="-148" width="296" height="136" rx="16" stroke="#d4bedf" fill="white"/>
+        <text y="40" font-size="21" font-weight="bold">Model files</text>
+        <text y="78" font-size="18">weights.json</text>
+        <text y="106" font-size="18">buddyWeights.json</text>
+      </g>
+      <g transform="translate(184 358)" fill="#311942">
+        <rect x="-148" width="296" height="136" rx="16" stroke="#d4bedf" fill="white"/>
+        <text y="40" font-size="21" font-weight="bold">Browser inputs</text>
+        <text y="78" font-size="18">Profile, activity, events</text>
+        <text y="106" font-size="18">Buddy candidates</text>
+      </g>
+      <g transform="translate(540 358)" fill="white">
+        <rect x="-148" width="296" height="136" rx="16" stroke="#d4bedf" fill="#50345e"/>
+        <text y="40" font-size="21" font-weight="bold">Local scoring</text>
+        <text y="78" font-size="18">Event and pair features</text>
+        <text y="106" font-size="18">× learned weights</text>
+      </g>
+      <g transform="translate(896 358)" fill="#311942">
+        <rect x="-148" width="296" height="136" rx="16" stroke="#d4bedf" fill="white"/>
+        <text y="40" font-size="21" font-weight="bold">Personalized views</text>
+        <text y="78" font-size="18">Home and Explore</text>
+        <text y="106" font-size="18">Buddy swipe order</text>
+      </g>
+      <g fill="#603779" font-size="18">
+        <text x="718" y="289">Bundled into index.html</text>
+        <text x="540" y="533">Edits, saves, plans and ratings update the next ranking</text>
+        <text x="540" y="594" font-size="16">Scoring runs locally. No model server or training dataset is required at runtime.</text>
+      </g>
+    </g>
+  </g>
+  <g stroke="#75418d" stroke-width="3" fill="none" marker-end="url(#arrow)">
+    <path d="M332 194h54"/><path d="M688 194h54"/>
+    <path d="M896 262V306H540V352"/>
+    <path d="M332 426h54"/><path d="M688 426h54"/>
+    <path d="M896 494V552H184V500" stroke-dasharray="7 4"/>
+  </g>
+</svg>
